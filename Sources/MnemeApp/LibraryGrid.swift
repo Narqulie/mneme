@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SortOrder: String, CaseIterable, Identifiable {
-    case name = "Name", year = "Release Date", lastPlayed = "Last Played"
+    case name = "Name", year = "Release Date", lastPlayed = "Last Played", playTime = "Play Time"
     var id: String { rawValue }
 }
 
@@ -26,6 +26,7 @@ struct LibraryGrid: View {
         case .name: return filtered   // library.db already sorts by title, ignoring case
         case .year: return filtered.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
         case .lastPlayed: return filtered.sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
+        case .playTime: return filtered.sorted { $0.playTime > $1.playTime }
         }
     }
 
@@ -36,10 +37,43 @@ struct LibraryGrid: View {
         return withArt.first(where: \.favourite) ?? withArt.first
     }
 
+    /// Games started in the last two weeks, most recent first.
+    private var continuing: [GameItem] {
+        let since = Date().addingTimeInterval(-14 * 86_400)
+        return games.filter { ($0.lastPlayed ?? .distantPast) > since }
+            .sorted { $0.lastPlayed! > $1.lastPlayed! }.prefix(8).map { $0 }
+    }
+
+    private var continueRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Continue Playing").font(.title3.bold()).padding(.horizontal, 24)
+            ScrollView(.horizontal) {
+                HStack(spacing: 20) {
+                    ForEach(continuing) { game in
+                        NavigationLink(value: game.id) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                CoverCard(game: game) { model.toggleFavourite(game) }
+                                Text(game.weekTime > 0 ? "\(PlayTime.text(game.weekTime)) this week"
+                                                       : "Played \(game.lastPlayed!.formatted(.relative(presentation: .named)))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(width: 130)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { menu(for: game) }
+                    }
+                }
+                .padding(.horizontal, 24)
+            }
+            .scrollIndicators(.never)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if let featured { FeaturedBanner(game: featured, model: model) }
+                if showsFeatured, genre == nil, !continuing.isEmpty { continueRow }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: tile, maximum: tile * 1.4), spacing: 24)],
                           spacing: 28) {
                     ForEach(shown) { game in
@@ -260,5 +294,14 @@ struct CoverArt: View {
                     .shadow(radius: 3)
             }
         }
+    }
+}
+
+enum PlayTime {
+    /// "45 min", "3 h 20 min".
+    static func text(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(max(minutes, 1)) min" }
+        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
     }
 }

@@ -85,3 +85,23 @@ import Testing
         #expect(try pool.read { try LibraryStore.entries($0) }.count == 1)
     }
 }
+
+@Suite struct PlayTimeTests {
+    @Test func finishedSessionsAddUp_openOnesDoNot_andTheWeekIsTheLastSevenDays() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-play-\(UUID().uuidString)")
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        _ = try LibraryStore.importStreams([StreamGame(hostID: "A", hostName: "PC", appID: "1", name: "Hades", boxart: nil)], into: pool)
+        let id = try #require(try pool.read { try LibraryStore.entries($0) }.first).id
+        let now = Date()
+        let old = try LibraryStore.recordLaunch(entryID: id, at: now.addingTimeInterval(-30 * 86_400), in: pool)
+        try LibraryStore.endSessions([old], at: now.addingTimeInterval(-30 * 86_400 + 3_600), in: pool)
+        let recent = try LibraryStore.recordLaunch(entryID: id, at: now.addingTimeInterval(-1_800), in: pool)
+        try LibraryStore.endSessions([recent], at: now, in: pool)
+        try LibraryStore.endSessions([recent], at: now.addingTimeInterval(999), in: pool)   // ending twice changes nothing
+        _ = try LibraryStore.recordLaunch(entryID: id, in: pool)                              // still running
+
+        let entry = try #require(try pool.read { try LibraryStore.entries($0) }.first)
+        #expect(entry.playSeconds == 3_600 + 1_800 && entry.weekSeconds == 1_800)
+    }
+}

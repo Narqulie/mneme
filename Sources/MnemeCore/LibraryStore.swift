@@ -18,6 +18,8 @@ public struct LibraryEntry: Sendable, Hashable, Identifiable {
     public let edited: Bool          // has local field edits
     public let favourite: Bool
     public let lastPlayed: Int64?    // unix time of the most recent launch from Mneme
+    public var playSeconds: Int64 = 0     // all finished sessions
+    public var weekSeconds: Int64 = 0     // finished sessions that started in the last 7 days
     public let platform: String?     // nil: Mac app or executable; GamePlatform key; stream:<host>
     public let localCover: String?   // file path of art that came with the game
 
@@ -215,10 +217,24 @@ public enum LibraryStore {
     }
 
     /// Notes that the game was opened from Mneme. Only the start is known; how long it ran is not tracked yet.
-    public static func recordLaunch(entryID: Int64, at time: Date = Date(), in pool: DatabasePool) throws {
+    /// Starts a session and returns its id, for `endSession` when the game's app quits.
+    @discardableResult
+    public static func recordLaunch(entryID: Int64, at time: Date = Date(), in pool: DatabasePool) throws -> Int64 {
         try pool.write {
             try $0.execute(sql: "INSERT INTO session(entry_id, started_at) VALUES (?, ?)",
                            arguments: [entryID, Int64(time.timeIntervalSince1970)])
+            return $0.lastInsertedRowID
+        }
+    }
+
+    /// Ends open sessions. Only finished sessions count towards play time.
+    public static func endSessions(_ ids: [Int64], at time: Date = Date(), in pool: DatabasePool) throws {
+        guard !ids.isEmpty else { return }
+        try pool.write { db in
+            for id in ids {
+                try db.execute(sql: "UPDATE session SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
+                               arguments: [Int64(time.timeIntervalSince1970), id])
+            }
         }
     }
 
@@ -261,6 +277,11 @@ public enum LibraryStore {
                    EXISTS(SELECT 1 FROM override o WHERE o.entry_id = e.id) AS edited,
                    e.favourite,
                    (SELECT MAX(s.started_at) FROM session s WHERE s.entry_id = e.id) AS last_played,
+                   (SELECT COALESCE(SUM(s.ended_at - s.started_at), 0) FROM session s
+                      WHERE s.entry_id = e.id AND s.ended_at IS NOT NULL) AS play_seconds,
+                   (SELECT COALESCE(SUM(s.ended_at - s.started_at), 0) FROM session s
+                      WHERE s.entry_id = e.id AND s.ended_at IS NOT NULL
+                        AND s.started_at >= CAST(strftime('%s', 'now') AS INTEGER) - 604800) AS week_seconds,
                    e.platform, e.local_cover
             FROM entry e
             JOIN entry_file f ON f.entry_id = e.id
@@ -273,6 +294,7 @@ public enum LibraryStore {
                 summary: row["summary"], year: row["year"], genres: row["genres"], developer: row["developer"],
                 coverSHA: row["cover"], heroSHA: row["hero"], matchState: row["match_state"], edited: row["edited"],
                 favourite: row["favourite"], lastPlayed: row["last_played"],
+                playSeconds: row["play_seconds"], weekSeconds: row["week_seconds"],
                 platform: row["platform"], localCover: row["local_cover"])
         }
     }

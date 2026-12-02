@@ -11,6 +11,8 @@ struct GameItem: Identifiable, Hashable {
     var edited: Bool
     var favourite: Bool
     var lastPlayed: Date?
+    var playTime: TimeInterval
+    var weekTime: TimeInterval
     var title: String
     var year: Int?
     var genres: [String]
@@ -40,6 +42,8 @@ struct GameItem: Identifiable, Hashable {
         edited = entry.edited
         favourite = entry.favourite
         lastPlayed = entry.lastPlayed.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        playTime = TimeInterval(entry.playSeconds)
+        weekTime = TimeInterval(entry.weekSeconds)
         title = entry.title
         summary = entry.summary ?? ""
         year = entry.year
@@ -233,7 +237,7 @@ final class LibraryModel {
             }
             let plan = try LaunchPlan.make(kind: item.kind, path: item.path, platform: item.platform,
                                            chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
-            try await Launcher.run(plan)
+            let app = try await Launcher.run(plan)
             if item.kind == "stream", case .open = plan {
                 // Moonlight Enhanced opens on its host page but cannot be told the game; hand over the name
                 // Sunshine uses, which is what its search finds (the title here may be edited or from the catalog).
@@ -242,9 +246,36 @@ final class LibraryModel {
                 NSPasteboard.general.setString(name, forType: .string)
                 flash("Moonlight Enhanced is open. \(name) is copied: paste it into its search field.", for: .seconds(8))
             }
-            if let pool { run { try LibraryStore.recordLaunch(entryID: item.entryID, in: pool) } }
+            if let pool, let session = try? LibraryStore.recordLaunch(entryID: item.entryID, in: pool) {
+                track(session, app: app)
+            }
         } catch {
             failure = "Can't launch \(item.title). \(error.localizedDescription)"
+        }
+    }
+
+    /// Open sessions by the process that runs them. A session ends when that app quits, or when another
+    /// game starts in the same app (Moonlight Enhanced, OpenEmu: one game at a time). A game opened in
+    /// Terminal, or one still running when Mneme quits, gets no end and does not count towards play time.
+    private var openSessions: [pid_t: [Int64]] = [:]
+    private var quitObserver: NSObjectProtocol?
+
+    private func track(_ session: Int64, app: NSRunningApplication?) {
+        guard let app, let pool else { return }
+        let pid = app.processIdentifier
+        let earlier = openSessions[pid] ?? []
+        if !earlier.isEmpty { run { try LibraryStore.endSessions(earlier, in: pool) } }
+        openSessions[pid] = [session]
+        guard quitObserver == nil else { return }
+        quitObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let quit = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = quit.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self, let ended = self.openSessions.removeValue(forKey: pid), let pool = self.pool else { return }
+                self.run { try LibraryStore.endSessions(ended, in: pool) }
+            }
         }
     }
 
@@ -366,21 +397,23 @@ final class LibraryModel {
 enum Launcher {
     /// Carries out a plan from `LaunchPlan.make`. Apps start normally; a bare executable opens in
     /// Terminal, which is what the system does for a Unix executable.
-    static func run(_ plan: LaunchPlan) async throws {
+    /// Returns the app that runs the game, for play time; nil for an executable opened in Terminal.
+    static func run(_ plan: LaunchPlan) async throws -> NSRunningApplication? {
         switch plan {
         case .open(let url) where url.pathExtension == "app":
-            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+            return try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
         case .open(let url):
             guard NSWorkspace.shared.open(url) else { throw Refused(path: url.path) }
+            return nil
         case .openWith(let file, let app):
-            _ = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
+            return try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
         case .launch(let app, let arguments):
             // Through Launch Services, not as a child process: the app gets its own privacy prompts
             // (Local Network for Moonlight), and a new instance so the arguments are not dropped.
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.arguments = arguments
             configuration.createsNewApplicationInstance = true
-            _ = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+            return try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
         }
     }
 

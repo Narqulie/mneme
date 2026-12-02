@@ -117,6 +117,8 @@ struct GameDetail: View {
             StatTile(symbol: "hammer", label: "Developer", value: game.developer ?? "Unknown")
             StatTile(symbol: "clock", label: "Last Played",
                      value: game.lastPlayed?.formatted(.relative(presentation: .named)) ?? "Never")
+            StatTile(symbol: "hourglass", label: "Play Time",
+                     value: game.playTime > 0 ? PlayTime.text(game.playTime) : "None yet")
             StatTile(symbol: game.matched ? "checkmark.seal" : "questionmark.circle", label: "Catalog",
                      value: game.matched ? (game.edited ? "Matched, edited" : "Matched") : "No match")
         }
