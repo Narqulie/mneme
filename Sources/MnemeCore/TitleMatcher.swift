@@ -1,6 +1,6 @@
 import Foundation
 
-/// Title matching per the PRD: normalise, then accept only exact normalised equality.
+/// Title matching: normalise, then accept only exact normalised equality.
 /// Anything weaker is not applied automatically.
 public enum TitleMatcher {
     private static let roman: [String: String] = [

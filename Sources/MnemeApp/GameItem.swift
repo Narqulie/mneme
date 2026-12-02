@@ -87,6 +87,8 @@ final class LibraryModel {
     private var syncing = false
     /// A sync was asked for while one ran; run once more so new or re-placed games are not left out.
     private var syncAgain = false
+    /// What the rerun must do first (⇧⌘R or a new key asked for while a sync ran).
+    private var pendingRetry: (misses: Bool, steamOnly: Bool) = (false, false)
 
     init(pool: DatabasePool?, catalog: DatabasePool?) {
         self.pool = pool
@@ -131,7 +133,6 @@ final class LibraryModel {
             if result.added > 0 {
                 flash("Added \(result.added) streamed \(result.added == 1 ? "game" : "games") from Moonlight")
             }
-            if result.added > 0 { await syncMetadata() }
         } catch {
             failure = error.localizedDescription
         }
@@ -139,23 +140,29 @@ final class LibraryModel {
 
     /// Looks up games that have no catalog match yet: Steam for Mac and streamed games, then TheGamesDB.
     /// Without a TheGamesDB key only Steam is asked, and ROMs wait for the key.
-    func syncMetadata(retryMisses: Bool = false) async {
+    /// `newKey`: a TheGamesDB key was just saved, so games only Steam was asked about get asked again.
+    func syncMetadata(retryMisses: Bool = false, newKey: Bool = false) async {
         guard let sync = makeSync() else { return }
+        pendingRetry.misses = pendingRetry.misses || retryMisses
+        pendingRetry.steamOnly = pendingRetry.steamOnly || newKey
         guard !syncing else { syncAgain = true; return }
         syncing = true
         defer {
             syncing = false
             if syncAgain { syncAgain = false; Task { await syncMetadata() } }
         }
+        let retry = pendingRetry
+        pendingRetry = (false, false)
         do {
-            if retryMisses { try await sync.retryMisses() }
+            if retry.misses { try await sync.retryMisses() }
+            if retry.steamOnly { try await sync.forgetSteamOnlyMisses() }
             let report = try await sync.syncPending { [weak self] done, total in
                 Task { @MainActor in self?.syncStatus = done < total ? "Fetching metadata \(done + 1) of \(total)…" : nil }
             }
+            let keyHint = report.waitingForKey > 0 || (Keychain.tgdbKey() == nil && report.noMatch > 0)
             syncStatus = report.stoppedEarly
-                ?? (Keychain.tgdbKey() == nil ? "Add a TheGamesDB key in Settings for ROMs and games Steam doesn't list." : nil)
-            // Without a key, misses are not recorded and come back each launch; only news is worth a toast.
-            if report.matched > 0 || (Keychain.tgdbKey() != nil && report.noMatch > 0) {
+                ?? (keyHint ? "Add a TheGamesDB key in Settings for ROMs and games Steam doesn't list." : nil)
+            if report.matched + report.noMatch > 0 {
                 flash("Matched \(report.matched), \(report.noMatch) not found"
                     + (report.remainingAllowance.map { " · \($0) lookups left this month" } ?? ""))
             }
@@ -189,10 +196,12 @@ final class LibraryModel {
                                            chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
             try await Launcher.run(plan)
             if item.kind == "stream", case .open = plan {
-                // Moonlight Enhanced opens on its host page but cannot be told the game; hand over the title.
+                // Moonlight Enhanced opens on its host page but cannot be told the game; hand over the name
+                // Sunshine uses, which is what its search finds (the title here may be edited or from the catalog).
+                let name = StreamAddress(item.path)?.app ?? item.title
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(item.title, forType: .string)
-                flash("Moonlight Enhanced is open. \(item.title) is copied: paste it into its search field.", for: .seconds(8))
+                NSPasteboard.general.setString(name, forType: .string)
+                flash("Moonlight Enhanced is open. \(name) is copied: paste it into its search field.", for: .seconds(8))
             }
             if let pool { run { try LibraryStore.recordLaunch(entryID: item.entryID, in: pool) } }
         } catch {
@@ -235,6 +244,11 @@ final class LibraryModel {
         run { try LibraryStore.setEdits(changes, entryID: id, in: pool) }
     }
 
+    func removeMatch(_ item: GameItem) {
+        guard let pool else { return }
+        run { try LibraryStore.removeMatch(entryID: item.entryID, in: pool) }
+    }
+
     func resetEdits(_ item: GameItem) {
         let id = item.entryID
         guard let pool else { return }
@@ -250,7 +264,7 @@ final class LibraryModel {
         do {
             switch try await sync.rematch(entryID: id) {
             case .matched(let name): flash("Matched to \(name)")
-            case .noMatch: flash("No exact match found. Use Wrong Game… to pick one by hand")
+            case .noMatch: flash("No exact match found. Use Change Game… to pick one by hand")
             case .keptManual: flash("You picked this game by hand, so it was left alone")
             }
         } catch { failure = error.localizedDescription }
@@ -299,11 +313,13 @@ enum Launcher {
             guard NSWorkspace.shared.open(url) else { throw Refused(path: url.path) }
         case .openWith(let file, let app):
             _ = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
-        case .run(let executable, let arguments):
-            let process = Process()
-            process.executableURL = executable
-            process.arguments = arguments
-            try process.run()
+        case .launch(let app, let arguments):
+            // Through Launch Services, not as a child process: the app gets its own privacy prompts
+            // (Local Network for Moonlight), and a new instance so the arguments are not dropped.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.arguments = arguments
+            configuration.createsNewApplicationInstance = true
+            _ = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
         }
     }
 

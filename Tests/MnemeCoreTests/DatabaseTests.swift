@@ -10,18 +10,30 @@ import Testing
         return dir
     }
 
-    @Test func catalogMigratesAndSearches() throws {
+    @Test func streamPathsFromBeforeV6Merge_evenWhenARenameLeftTwoCopies() throws {
         let dir = tempDir()
-        let pool = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        try pool.write { db in
-            try db.execute(sql: "INSERT INTO game(name, summary) VALUES ('The Legend of Zelda', 'Hyrule adventure')")
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        let queue = try DatabaseQueue(path: dir.appendingPathComponent("library.db").path)
+        try LibraryDatabase.migrator.migrate(queue, upTo: "v5-tidy")
+        try queue.write { db in
+            // 0.1.0: the host was renamed, so Teardown came in twice; one copy is a favourite with a launch.
+            try db.execute(sql: """
+                INSERT INTO entry(id, title, added_at, favourite) VALUES (1, 'Teardown', 0, 1), (2, 'Teardown', 0, 0);
+                INSERT INTO entry_file(entry_id, path, kind) VALUES
+                    (1, 'moonlight://ABCD/Teardown?host=GamingPC', 'stream'), (2, 'moonlight://ABCD/Teardown?host=Den', 'stream');
+                INSERT INTO session(entry_id, started_at) VALUES (1, 5), (2, 6);
+                INSERT INTO dismissed(path) VALUES ('moonlight://ABCD/Desktop?host=GamingPC'), ('moonlight://ABCD/Desktop?host=Den');
+                """)
         }
-        try pool.read { db in
-            let fts = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM game_fts WHERE game_fts MATCH 'zelda'")
-            let tri = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM game_trigram WHERE game_trigram MATCH 'eld'")
-            #expect(fts == 1)
-            #expect(tri == 1)
+        try LibraryDatabase.migrator.migrate(queue)
+        let (paths, entries, sessions, dismissed) = try queue.read { db in
+            (try String.fetchAll(db, sql: "SELECT path FROM entry_file"),
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM entry"),
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM session"),
+             try String.fetchAll(db, sql: "SELECT path FROM dismissed"))
         }
+        #expect(paths == ["moonlight://ABCD/Teardown"] && entries == 1 && sessions == 1)
+        #expect(dismissed == ["moonlight://ABCD/Desktop"])
     }
 
     @Test func libraryAttachesCatalogReadOnly() throws {

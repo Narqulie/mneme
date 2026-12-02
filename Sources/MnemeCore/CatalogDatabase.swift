@@ -121,6 +121,14 @@ public enum CatalogDatabase {
             try db.alter(table: "game") { $0.add(column: "steam_id", .integer) }
             try db.create(index: "game_steam", on: "game", columns: ["steam_id"], unique: true)
         }
+        schema.registerMigration("v4-tidy") { db in
+            // Planned for a bulk crawler that was never built; the search triggers ran on every game write.
+            for fts in ["game_fts", "game_trigram"] {
+                try db.dropFTS5SynchronizationTriggers(forTable: fts)
+                try db.drop(table: fts)
+            }
+            for table in ["external_id", "rom_hash", "crawl_cursor"] { try db.drop(table: table) }
+        }
         return schema
     }
 }

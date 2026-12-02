@@ -201,6 +201,15 @@ public enum LibraryStore {
         try pool.write { try $0.execute(sql: "DELETE FROM override WHERE entry_id = ?", arguments: [entryID]) }
     }
 
+    /// Drops the catalog match and keeps the game out of automatic matching until Match Games Again.
+    public static func removeMatch(entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write { db in
+            try db.execute(sql: "DELETE FROM match WHERE entry_id = ?", arguments: [entryID])   // local edits stay
+            try db.execute(sql: "INSERT OR REPLACE INTO lookup(entry_id, source, tried_at, outcome) VALUES (?, 'manual', ?, 'no_match')",
+                           arguments: [entryID, Int64(Date().timeIntervalSince1970)])
+        }
+    }
+
     public static func setFavourite(_ favourite: Bool, entryID: Int64, in pool: DatabasePool) throws {
         try pool.write { try $0.execute(sql: "UPDATE entry SET favourite = ? WHERE id = ?", arguments: [favourite, entryID]) }
     }

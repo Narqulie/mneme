@@ -52,6 +52,7 @@ public struct StreamAddress: Equatable, Sendable {
 /// each client refreshes its list whenever it connects.
 public enum Moonlight {
     public static let enhancedBundleID = "std.skyhua.MoonlightMacEnhanced"
+    public static let qtBundleID = "com.moonlight-stream.Moonlight"
 
     public struct Sources: Sendable {
         public var qtPreferences: URL

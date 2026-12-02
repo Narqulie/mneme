@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 
 /// A system a ROM runs on. Mac apps and executables have no platform (nil in library.db).
@@ -84,7 +85,8 @@ public struct GamePlatform: Sendable, Hashable, Identifiable {
         let ext = file.pathExtension.lowercased()
         if let platform = all.first(where: { $0.extensions.contains(ext) }) { return .some(platform) }
         guard sharedExtensions.contains(ext) else { return nil }
-        for folder in file.deletingLastPathComponent().pathComponents.reversed() {
+        // The two nearest folders only: a home folder called "dc" or "gb" must not claim every zip below it.
+        for folder in file.deletingLastPathComponent().pathComponents.reversed().prefix(2) {
             let name = folder.lowercased()
             if let platform = all.first(where: { $0.folders.contains(name) }) { return .some(platform) }
         }
@@ -111,16 +113,21 @@ public enum Emulator: Sendable, Hashable, Codable {
 public struct Installed: Sendable {
     public var applications: [URL]
     public var retroArchCores: URL
+    /// Finds an app by bundle id wherever Launch Services knows it.
+    public var byBundleID: @Sendable (String) -> URL?
 
-    public init(applications: [URL], retroArchCores: URL) {
-        self.applications = applications; self.retroArchCores = retroArchCores
+    public init(applications: [URL], retroArchCores: URL, byBundleID: @escaping @Sendable (String) -> URL? = { _ in nil }) {
+        self.applications = applications; self.retroArchCores = retroArchCores; self.byBundleID = byBundleID
     }
 
     public static var system: Installed {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return Installed(
             applications: [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")],
-            retroArchCores: home.appendingPathComponent("Library/Application Support/RetroArch/cores"))
+            retroArchCores: home.appendingPathComponent("Library/Application Support/RetroArch/cores"),
+            byBundleID: { id in
+                (LSCopyApplicationURLsForBundleIdentifier(id as CFString, nil)?.takeRetainedValue() as? [URL])?.first
+            })
     }
 
     public func app(_ name: String) -> URL? {
@@ -133,8 +140,11 @@ public struct Installed: Sendable {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
-    /// Moonlight Enhanced's app; its bundle is named MoonlightEnhanced.
-    public var moonlightEnhanced: URL? { app("MoonlightEnhanced") ?? app("Moonlight Enhanced") }
+    /// Moonlight Enhanced, found by its bundle id (its bundle is named MoonlightEnhanced).
+    public var moonlightEnhanced: URL? { byBundleID(Moonlight.enhancedBundleID) ?? app("MoonlightEnhanced") }
+
+    /// moonlight-qt, by bundle id: other apps named Moonlight.app do not take the `stream` command.
+    public var moonlightQt: URL? { byBundleID(Moonlight.qtBundleID) }
 
     public func isAvailable(_ emulator: Emulator) -> Bool {
         switch emulator {
@@ -155,7 +165,7 @@ public struct Installed: Sendable {
 public enum LaunchPlan: Equatable, Sendable {
     case open(URL)                                  // a Mac app or executable
     case openWith(file: URL, app: URL)              // a ROM opened by a standalone emulator or OpenEmu
-    case run(executable: URL, arguments: [String])  // RetroArch with a core, Moonlight stream
+    case launch(app: URL, arguments: [String])      // RetroArch with a core, moonlight-qt stream: a new instance
 
     public enum Failure: LocalizedError, Equatable {
         case missingFile(String), noPlatform, noEmulator(String), noMoonlight
@@ -176,9 +186,8 @@ public enum LaunchPlan: Equatable, Sendable {
             // Moonlight Enhanced cannot be told which game to start, so it opens on its own home page
             // (the host used last). moonlight-qt starts the game directly.
             if let enhanced = installed.moonlightEnhanced { return .open(enhanced) }
-            guard let moonlight = installed.app("Moonlight") else { throw Failure.noMoonlight }
-            return .run(executable: moonlight.appendingPathComponent("Contents/MacOS/Moonlight"),
-                        arguments: ["stream", stream.host, stream.app])
+            guard let moonlight = installed.moonlightQt else { throw Failure.noMoonlight }
+            return .launch(app: moonlight, arguments: ["stream", stream.host, stream.app])
         }
         let file = URL(fileURLWithPath: path)
         guard FileManager.default.fileExists(atPath: path) else { throw Failure.missingFile(path) }
@@ -186,8 +195,7 @@ public enum LaunchPlan: Equatable, Sendable {
         guard let key = platform, let system = GamePlatform.named(key) else { throw Failure.noPlatform }
         switch installed.emulator(for: system, chosen: chosen) {
         case .retroArch(let core):
-            return .run(executable: installed.app("RetroArch")!.appendingPathComponent("Contents/MacOS/RetroArch"),
-                        arguments: ["-L", installed.core(core)!.path, path])
+            return .launch(app: installed.app("RetroArch")!, arguments: ["-L", installed.core(core)!.path, path])
         case .openEmu:
             return .openWith(file: file, app: installed.app("OpenEmu")!)
         case .app(let name):

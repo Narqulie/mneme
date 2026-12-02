@@ -9,7 +9,11 @@ final class StubService: TGDBService, @unchecked Sendable {
     private(set) var searchCalls: [String] = []
     private(set) var referenceCalls = 0
 
-    func games(named name: String) async throws -> TGDBSearch {
+    private(set) var platformFilters: [Set<Int>?] = []
+    var failure: (any Error)?
+    func games(named name: String, platforms: Set<Int>?) async throws -> TGDBSearch {
+        if let failure { throw failure }
+        platformFilters.append(platforms)
         searchCalls.append(name)
         return searches[name] ?? TGDBSearch(games: [], imageBase: "https://cdn.test/", boxart: [:], platforms: [:], remaining: 900)
     }

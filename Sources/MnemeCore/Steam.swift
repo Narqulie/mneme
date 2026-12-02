@@ -42,13 +42,20 @@ public protocol SteamService: Sendable {
 }
 
 extension SteamService {
-    /// The listing whose title matches exactly after normalising, or the title without an edition suffix
-    /// ("Pathfinder: Wrath of the Righteous - Enhanced Edition"). Anything less is not a match.
+    /// The listing whose title matches exactly after normalising, else one matching the title without an edition
+    /// suffix ("Pathfinder: Wrath of the Righteous - Enhanced Edition"). The name in the details must match too,
+    /// so a DLC or a reused id is never taken. Anything less is not a match.
     func exactMatch(for title: String) async throws -> SteamGame? {
-        let wanted = Set([title, TitleMatcher.baseTitle(title)].compactMap { $0 }.map(TitleMatcher.normalize))
-        guard let hit = try await search(title).first(where: { wanted.contains(TitleMatcher.normalize($0.name)) })
-        else { return nil }
-        return try await details(appID: hit.id)
+        let full = TitleMatcher.normalize(title)
+        let base = TitleMatcher.baseTitle(title).map(TitleMatcher.normalize)
+        let wanted = Set([full, base].compactMap { $0 })
+        let hits = try await search(title)
+        let ordered = hits.filter { TitleMatcher.normalize($0.name) == full }
+            + hits.filter { base != nil && TitleMatcher.normalize($0.name) == base }
+        for hit in ordered {
+            if let game = try await details(appID: hit.id), wanted.contains(TitleMatcher.normalize(game.name)) { return game }
+        }
+        return nil
     }
 }
 
@@ -62,7 +69,9 @@ public struct SteamClient: SteamService {
         parts.queryItems = [.init(name: "term", value: term), .init(name: "cc", value: "us"), .init(name: "l", value: "english")]
         let json = try await object(parts.url!)
         return ((json["items"] as? [[String: Any]]) ?? []).compactMap { item in
-            guard let id = item["id"] as? Int, let name = item["name"] as? String else { return nil }
+            // Packages and bundles share the id space with apps; only apps can be looked up.
+            guard (item["type"] as? String ?? "app") == "app",
+                  let id = item["id"] as? Int, let name = item["name"] as? String else { return nil }
             return SteamHit(id: id, name: name)
         }
     }

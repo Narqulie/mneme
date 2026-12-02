@@ -12,14 +12,14 @@ Mneme is a game library for macOS 26. It keeps your Mac games, your ROMs and the
 brew install --cask narqulie/tap/mneme
 ```
 
-Mneme needs macOS 26 (Tahoe). It is signed with a Developer ID and notarized by Apple. You can also download the zip from [Releases](https://github.com/Narqulie/mneme/releases).
+Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID and notarized by Apple. You can also download the zip from [Releases](https://github.com/Narqulie/mneme/releases).
 
 ## What it does
 
 - **Mac games.** Drop `.app` bundles, executables or whole folders on the window, or use Add Games (⌘O). Mneme searches folders for apps and ROMs and skips loose helper binaries.
 - **ROMs.** The system comes from the file type (`.sfc`, `.gba`, `.z64` and others) or, for disc images and archives, from a folder named after the system (`PS1/Crash.cue`). Each system uses the first installed emulator: a standalone app such as Dolphin, DuckStation or mGBA, a RetroArch core, or OpenEmu. You can pick another one per system.
-- **Games streamed from Sunshine.** Each time Mneme starts it reads the games that [Moonlight Enhanced](https://github.com/skyhua0224/moonlight-macos-enhanced) or [Moonlight](https://moonlight-stream.org) lists for your paired PC, with Sunshine's box art. With Moonlight Enhanced, Play opens it on your PC's page and copies the game's title for its search field, because Moonlight Enhanced cannot yet be told which game to start. With Moonlight alone, Play starts the game directly (`Moonlight stream <host> <game>`). A streamed game you remove stays removed.
-- **Box art and details.** Mac and streamed games are looked up on the Steam store first, then on [TheGamesDB](https://thegamesdb.net). ROMs use TheGamesDB only. Mneme applies a match only when the title matches exactly on the right platform (Mac or PC for Mac and streamed games, the console for a ROM). When there is none, the game page lists the closest titles and you can apply one with a click. Wrong Game searches by hand, and Edit Details (⌘I) changes any field locally without touching the catalog.
+- **Games streamed from Sunshine.** Each time Mneme starts it reads the games that [Moonlight Enhanced](https://github.com/skyhua0224/moonlight-macos-enhanced) or [Moonlight](https://moonlight-stream.org) lists for your paired PC, with Sunshine's box art. With Moonlight Enhanced, Play opens it on the host you used last and copies the game's title for its search field, because Moonlight Enhanced cannot yet be told which game to start. With Moonlight alone, Play starts the game directly (`Moonlight stream <host> <game>`). A streamed game you remove stays removed.
+- **Box art and details.** Mac and streamed games are looked up on the Steam store first, then on [TheGamesDB](https://thegamesdb.net). ROMs use TheGamesDB only. Mneme applies a match only when the title matches exactly on the right platform (Mac or PC for Mac and streamed games, the console for a ROM). When there is none, the game page lists Possible Matches and you can apply one with a click. Change Game… searches by hand, Remove Match clears a wrong one, and Edit Details (⌘I) changes any field locally without touching the catalog.
 - **Finding things.** Favourites, Recently Played, Needs a Look (games with no match), one list per platform, a genre filter, sorting and a cover size slider.
 
 | Game page | ROM settings |
@@ -42,6 +42,10 @@ Mneme needs macOS 26 (Tahoe). It is signed with a Developer ID and notarized by 
 ## TheGamesDB key
 
 Steam needs no key. ROMs, and games Steam doesn't list, need a TheGamesDB API key. Request one on the [TheGamesDB forum](https://forums.thegamesdb.net), then paste it in Settings (⌘,). Mneme stores it in your Keychain. A public key allows a limited number of lookups per month. Mneme looks each game up once, stops before the allowance runs out and shows how many lookups are left.
+
+## What leaves your Mac
+
+Mneme sends the title of each game you add (including Sunshine entries and any app you add) to store.steampowered.com and, with a key, api.thegamesdb.net, and downloads images from their servers. Nothing else is sent. It reads Moonlight Enhanced's and Moonlight's local game lists to find streamed games, without changing them.
 
 ## Where things are kept
 
@@ -69,4 +73,4 @@ Releases are made with [`scripts/release.sh 1.2.3`](scripts/release.sh) on a Mac
 
 ## License
 
-MIT. Game data and images come from TheGamesDB and belong to their owners.
+MIT. Game data and images come from the Steam store and TheGamesDB and belong to their owners.

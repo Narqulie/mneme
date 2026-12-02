@@ -44,7 +44,9 @@ struct GameDetail: View {
                         .disabled(!game.edited)
                     Divider()
                     Button("Match Again", systemImage: "arrow.triangle.2.circlepath") { Task { await model.rematch(game) } }
-                    Button("Wrong Game…", systemImage: "magnifyingglass") { picking = true }
+                    Button("Change Game…", systemImage: "magnifyingglass") { picking = true }
+                    Button("Remove Match", systemImage: "xmark.circle") { model.removeMatch(game) }
+                        .disabled(!game.matched)
                     Divider()
                     if game.kind != "stream" {
                         Button("Show in Finder", systemImage: "folder") { game.reveal() }
@@ -57,7 +59,7 @@ struct GameDetail: View {
             favourite: game.favourite,
             play: { Task { await model.play(game) } },
             toggleFavourite: { model.toggleFavourite(game) },
-            edit: { editing = true }, wrongGame: { picking = true }, remove: { confirmRemove = true }))
+            edit: { editing = true }, changeGame: { picking = true }, remove: { confirmRemove = true }))
         // Reloads when the match changes, so the list goes away once a game is picked.
         .task(id: "\(game.id)-\(game.matched)") { suggestions = game.matched ? [] : model.suggestions(for: game) }
         .sheet(isPresented: $picking) { MatchPicker(game: game, model: model) }
@@ -66,7 +68,7 @@ struct GameDetail: View {
                             titleVisibility: .visible) {
             Button("Remove from Library", role: .destructive) { dismiss(); model.remove(game) }
         } message: {
-            Text("The app or file itself is not deleted. Your edits and playtime for it are.")
+            Text("The app or file itself is not deleted. Your edits and launch history for it are.")
         }
     }
 
@@ -135,7 +137,7 @@ struct GameDetail: View {
     /// Near misses from TheGamesDB: shown, never applied without a click.
     private var possibleMatches: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Is It One of These?").font(.title2.bold())
+            Text("Possible Matches").font(.title2.bold())
             Text("No exact match was found. These titles are close.").foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(suggestions) { candidate in
@@ -167,7 +169,7 @@ struct GameDetail: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("About").font(.title2.bold())
             if game.summary.isEmpty {
-                Text(game.matched ? "No description." : "No catalog match yet. Use More > Wrong Game… to pick one.")
+                Text(game.matched ? "No description." : "No catalog match yet. Use More > Change Game… to pick one.")
                     .foregroundStyle(.secondary)
             } else {
                 Text(game.summary).foregroundStyle(.secondary).frame(maxWidth: 680, alignment: .leading)
@@ -186,7 +188,7 @@ struct GameDetail: View {
                         Label("Streams from \(game.platformName) with Moonlight Enhanced", systemImage: "play.tv")
                         Text("Play opens Moonlight Enhanced and copies the title for its search field.")
                             .font(.callout).foregroundStyle(.secondary)
-                    } else if model.installed.app("Moonlight") != nil {
+                    } else if model.installed.moonlightQt != nil {
                         Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")
                     } else {
                         Label("Streams from \(game.platformName)", systemImage: "play.tv")

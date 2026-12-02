@@ -56,20 +56,61 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(try entries(library).first { $0.title == "Hades" }?.isMatched == true)
     }
 
-    @Test func withoutATheGamesDBKeyOnlySteamIsAsked_andMissesAreTriedAgain() async throws {
+    @Test func withoutAKeyOnlySteamIsAsked_ROMsWait_andMissesWaitForAKey() async throws {
         let (catalog, library, art) = try base.setUp()
         try base.addEntry(library, "Moldwasher")
         try base.addEntry(library, "Desktop")
+        _ = try LibraryStore.add(urls: [try touch(art.deletingLastPathComponent(), "Roms/SNES/Tetris.sfc")], to: library)
         let steam = StubSteam()
         steam.hits["Moldwasher"] = [SteamHit(id: 3688130, name: "Moldwasher")]
         steam.hits["Desktop"] = [SteamHit(id: 1, name: "Little Writer Desktop Companion")]   // not exact: no match
         steam.games[3688130] = SteamGame(id: 3688130, name: "Moldwasher")
-        let sync = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let noKey = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
 
-        #expect(try await sync.syncPending().matched == 1)
-        _ = try await sync.syncPending()
-        #expect(steam.searchCalls.filter { $0 == "Desktop" }.count == 2)   // unrecorded miss, asked again
-        #expect(steam.searchCalls.filter { $0 == "Moldwasher" }.count == 1)
+        let first = try await noKey.syncPending()
+        #expect(first.matched == 1 && first.noMatch == 1 && first.waitingForKey == 1)
+        #expect(try await noKey.syncPending().matched == 0)
+        #expect(steam.searchCalls == ["Desktop", "Moldwasher"] || steam.searchCalls == ["Moldwasher", "Desktop"])
+
+        // A key arrives: the Steam-only miss and the ROM are asked about on TheGamesDB.
+        let tgdb = StubService()
+        let withKey = MetadataSync(service: tgdb, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        try await withKey.forgetSteamOnlyMisses()
+        _ = try await withKey.syncPending()
+        #expect(Set(tgdb.searchCalls) == ["Desktop", "Tetris"])
+        #expect(tgdb.platformFilters.contains { $0 == [6] })   // the ROM search is limited to SNES listings
+    }
+
+    @Test func steamTakesTheFullTitleBeforeTheBaseTitle_andSkipsWhatIsNotTheGame() async throws {
+        let steam = StubSteam()
+        steam.hits["Metro Exodus Enhanced Edition"] = [SteamHit(id: 1, name: "Metro Exodus"), SteamHit(id: 2, name: "Metro Exodus Enhanced Edition")]
+        steam.games[1] = SteamGame(id: 1, name: "Metro Exodus")
+        steam.games[2] = SteamGame(id: 2, name: "Metro Exodus Enhanced Edition")
+        #expect(try await steam.exactMatch(for: "Metro Exodus Enhanced Edition")?.id == 2)
+
+        // The details name must match too: an id that turns out to be something else is passed over.
+        steam.hits["Hades"] = [SteamHit(id: 3, name: "Hades"), SteamHit(id: 4, name: "Hades")]
+        steam.games[3] = SteamGame(id: 3, name: "Hades - Original Soundtrack")
+        steam.games[4] = SteamGame(id: 4, name: "Hades")
+        #expect(try await steam.exactMatch(for: "Hades")?.id == 4)
+    }
+
+    @Test func oneSourceRefusingDoesNotStopTheOther_andOfflineEndsQuietly() async throws {
+        let (catalog, library, art) = try base.setUp()
+        try base.addEntry(library, "Drill Core")
+        _ = try LibraryStore.add(urls: [try touch(art.deletingLastPathComponent(), "Roms/SNES/Tetris.sfc")], to: library)
+        let steam = StubSteam()
+        steam.hits["Drill Core"] = [SteamHit(id: 9, name: "Drill Core")]
+        steam.games[9] = SteamGame(id: 9, name: "Drill Core")
+        let tgdb = StubService()
+        tgdb.failure = TGDBError.quotaExhausted
+        let sync = MetadataSync(service: tgdb, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let report = try await sync.syncPending()
+        #expect(report.matched == 1 && report.stoppedEarly != nil)        // Steam went on; Tetris stays pending
+
+        tgdb.failure = URLError(.notConnectedToInternet)
+        let offline = try await sync.syncPending()
+        #expect(offline.stoppedEarly == "Offline. Matching goes on next time." && offline.failed == 0)
     }
 
     @Test func steamDatesAndDescriptionsAreReadable() {

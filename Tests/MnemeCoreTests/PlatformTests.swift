@@ -60,8 +60,7 @@ import Testing
 
         _ = try touch("Applications/RetroArch.app/Contents/Info.plist")
         let core = try touch("cores/snes9x_libretro.dylib")
-        #expect(try plan() == .run(executable: apps.appendingPathComponent("RetroArch.app/Contents/MacOS/RetroArch"),
-                                   arguments: ["-L", core.path, rom.path]))
+        #expect(try plan() == .launch(app: apps.appendingPathComponent("RetroArch.app"), arguments: ["-L", core.path, rom.path]))
         #expect(try plan(.openEmu) == .openWith(file: rom, app: apps.appendingPathComponent("OpenEmu.app")))
         // A pick that is no longer installed falls back to what is.
         #expect(try plan(.app("bsnes-standalone")) == plan())
@@ -112,16 +111,19 @@ import Testing
     @Test func streamPlanOpensMoonlightEnhanced_elseStartsTheGameWithMoonlight() throws {
         let path = StreamAddress(host: "ABCD", hostName: "GamingPC", app: "Teardown").path
         let apps = temp.appendingPathComponent("Applications")
-        let installed = Installed(applications: [apps], retroArchCores: temp)
+        var registered: [String: URL] = [:]   // what Launch Services would find by bundle id
         func plan() throws -> LaunchPlan {
-            try LaunchPlan.make(kind: "stream", path: path, platform: "stream:GamingPC", chosen: nil, installed: installed)
+            let known = registered
+            let installed = Installed(applications: [apps], retroArchCores: temp, byBundleID: { known[$0] })
+            return try LaunchPlan.make(kind: "stream", path: path, platform: "stream:GamingPC", chosen: nil, installed: installed)
         }
         #expect(throws: LaunchPlan.Failure.noMoonlight) { try plan() }
-        _ = try touch("Applications/Moonlight.app/Contents/Info.plist")
-        #expect(try plan() == .run(executable: apps.appendingPathComponent("Moonlight.app/Contents/MacOS/Moonlight"),
-                                   arguments: ["stream", "ABCD", "Teardown"]))
-        _ = try touch("Applications/MoonlightEnhanced.app/Contents/Info.plist")
-        #expect(try plan() == .open(apps.appendingPathComponent("MoonlightEnhanced.app")))
+        _ = try touch("Applications/Moonlight.app/Contents/Info.plist")   // some other app named Moonlight
+        #expect(throws: LaunchPlan.Failure.noMoonlight) { try plan() }
+        registered[Moonlight.qtBundleID] = apps.appendingPathComponent("Moonlight.app")
+        #expect(try plan() == .launch(app: apps.appendingPathComponent("Moonlight.app"), arguments: ["stream", "ABCD", "Teardown"]))
+        registered[Moonlight.enhancedBundleID] = URL(fileURLWithPath: "/Elsewhere/MoonlightEnhanced.app")
+        #expect(try plan() == .open(URL(fileURLWithPath: "/Elsewhere/MoonlightEnhanced.app")))
     }
 
     @Test func streamImportAddsOnce_followsAHostRename_andARemovedGameStaysRemoved() throws {

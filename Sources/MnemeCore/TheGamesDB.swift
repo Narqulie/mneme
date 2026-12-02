@@ -80,7 +80,8 @@ public enum TGDBError: Error, LocalizedError, Equatable {
 
 /// What the sync needs from TheGamesDB. The live client is `TGDBClient`; tests supply a stub.
 public protocol TGDBService: Sendable {
-    func games(named name: String) async throws -> TGDBSearch
+    /// `platforms` limits the search to those TheGamesDB platform ids; nil searches every platform.
+    func games(named name: String, platforms: Set<Int>?) async throws -> TGDBSearch
     func images(gameID: Int) async throws -> TGDBImages
     func references() async throws -> TGDBReferences
     func download(_ url: URL) async throws -> Data
@@ -91,10 +92,13 @@ public struct TGDBClient: TGDBService {
     private let session: URLSession
     private static let base = "https://api.thegamesdb.net"
 
-    public init(key: String, session: URLSession = .shared) { self.key = key; self.session = session }
+    /// The key travels in the query string, so the default session's disk cache must not keep the URLs.
+    public init(key: String, session: URLSession = URLSession(configuration: .ephemeral)) { self.key = key; self.session = session }
 
-    public func games(named name: String) async throws -> TGDBSearch {
-        let json = try await get("/v1/Games/ByGameName", ["name": name, "fields": "overview,genres,publishers", "include": "boxart,platform"])
+    public func games(named name: String, platforms: Set<Int>?) async throws -> TGDBSearch {
+        var query = ["name": name, "fields": "overview,genres,publishers", "include": "boxart,platform"]
+        if let platforms, !platforms.isEmpty { query["filter[platform]"] = platforms.sorted().map(String.init).joined(separator: ",") }
+        let json = try await get("/v1/Games/ByGameName", query)
         let games = ((json["data"] as? [String: Any])?["games"] as? [[String: Any]]) ?? []
         let include = json["include"] as? [String: Any]
         let boxartNode = include?["boxart"] as? [String: Any]

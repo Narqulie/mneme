@@ -7,6 +7,10 @@ public struct SyncReport: Sendable, Equatable {
     public var noMatch = 0
     public var remainingAllowance: Int?
     public var stoppedEarly: String?
+    /// Lookups that failed for another reason (a bad response, a game removed mid-sync); tried again next time.
+    public var failed = 0
+    /// ROMs not looked up because there is no TheGamesDB key.
+    public var waitingForKey = 0
 }
 
 /// One possible catalog game for an entry, with what the picker needs to show it.
@@ -54,11 +58,22 @@ public actor MetadataSync {
         try await library.write { try $0.execute(sql: "DELETE FROM lookup WHERE outcome = 'no_match'") }
     }
 
+    /// Games only Steam was asked about (there was no TheGamesDB key): ask again now that there is one.
+    public func forgetSteamOnlyMisses() async throws {
+        try await library.write {
+            try $0.execute(sql: "DELETE FROM lookup WHERE outcome = 'no_match' AND source = 'steam'")
+        }
+    }
+
+    /// Sources that refused during this run (rate limit, allowance used) are not asked again until the next one.
+    private var steamPaused = false
+    private var tgdbPaused = false
+
     /// Every listing TheGamesDB has for `query`, on any platform. Exact title matches on Mac OS or PC
     /// come first. This is for a person to choose from; nothing here is applied automatically.
     public func candidates(for query: String, platform: String? = nil) async throws -> [MatchCandidate] {
         guard let service else { throw TGDBError.noKey }
-        let search = try await service.games(named: query)
+        let search = try await service.games(named: query, platforms: nil)
         let wanted = TitleMatcher.normalize(query)
         let preferred = GamePlatform.catalogPlatforms(platform)
         func rank(_ game: TGDBGame) -> Int {
@@ -85,54 +100,82 @@ public actor MetadataSync {
         guard let found else { return .noMatch }
         if found.state == "override" { return .keptManual }
         try prepare()
-        let name = try await apply(try await find(found.title, platform: found.platform), entryID: entryID,
-                                   title: found.title, platform: found.platform)
-        return name.map(RematchResult.matched) ?? .noMatch
+        steamPaused = false; tgdbPaused = false
+        let outcome = try await apply(try await find(found.title, platform: found.platform), entryID: entryID,
+                                      title: found.title, platform: found.platform)
+        if case .matched(let name) = outcome { return .matched(name) }
+        return .noMatch
     }
 
     /// What one lookup found.
     private enum Found {
         case steam(SteamGame)
         case tgdb(TGDBGame, TGDBSearch)
-        case miss(TGDBSearch?)   // the TheGamesDB search, for suggestions; nil when there is no key
+        case miss(TGDBSearch)    // the TheGamesDB search, kept for suggestions
+        case steamMiss           // Steam had nothing and there is no TheGamesDB key
+        case deferred            // a source that should be asked refused this run; the entry stays pending
     }
+
+    private enum Outcome { case matched(String), missed, deferred }
 
     /// Mac and streamed games: Steam first (an exact title, no allowance used), then TheGamesDB.
-    /// A Steam failure (offline, rate limit) falls through to TheGamesDB.
+    /// Network errors are thrown; refusals pause that source for the rest of the run.
     private func find(_ title: String, platform: String?) async throws -> Found {
-        if GamePlatform.isDesktop(platform), let steam, let game = try? await steam.exactMatch(for: title) {
-            return .steam(game)
+        let desktop = GamePlatform.isDesktop(platform)
+        if desktop, let steam {
+            if steamPaused { return .deferred }
+            do {
+                if let game = try await steam.exactMatch(for: title) { return .steam(game) }
+            } catch SteamError.http(429) {
+                steamPaused = true
+                return .deferred
+            }
         }
-        guard service != nil else { return .miss(nil) }
-        let (search, game) = try await lookUp(title, platforms: GamePlatform.catalogPlatforms(platform))
-        return game.map { .tgdb($0, search) } ?? .miss(search)
+        guard service != nil else { return desktop && steam != nil ? .steamMiss : .deferred }
+        if tgdbPaused { return .deferred }
+        do {
+            let (search, game) = try await lookUp(title, platforms: GamePlatform.catalogPlatforms(platform), filter: !desktop)
+            return game.map { .tgdb($0, search) } ?? .miss(search)
+        } catch TGDBError.quotaExhausted {
+            tgdbPaused = true
+            return .deferred
+        }
     }
 
-    /// Writes a found game as the entry's automatic match, or records the miss. Returns the matched name.
-    private func apply(_ found: Found, entryID: Int64, title: String, platform: String?) async throws -> String? {
+    /// Writes a found game as the entry's automatic match, or records the miss.
+    private func apply(_ found: Found, entryID: Int64, title: String, platform: String?) async throws -> Outcome {
         switch found {
         case .steam(let game):
             try await save(record(game), entryID: entryID, state: "auto", method: "title")
-            return game.name
+            return .matched(game.name)
         case .tgdb(let game, let search):
             try await save(try await record(game, search: search), entryID: entryID, state: "auto", method: "title")
-            return game.gameTitle
-        case .miss(let search?):
+            return .matched(game.gameTitle)
+        case .miss(let search):
             try await recordMiss(entryID, title: title, search: search, preferred: GamePlatform.catalogPlatforms(platform))
-            return nil
-        case .miss(nil):
-            return nil   // not recorded: without a TheGamesDB key the next sync tries again
+            return .missed
+        case .steamMiss:
+            // Asked again once a TheGamesDB key is saved (forgetSteamOnlyMisses), not on every launch.
+            try await library.write { db in
+                try db.execute(sql: "INSERT OR REPLACE INTO lookup(entry_id, source, tried_at, outcome) VALUES (?, 'steam', ?, 'no_match')",
+                               arguments: [entryID, Int64(Date().timeIntervalSince1970)])
+            }
+            return .missed
+        case .deferred:
+            return .deferred
         }
     }
 
     /// Searches by title; with no exact match and an edition suffix ("Metro Exodus Enhanced Edition"),
     /// searches once more for the base title. The returned search holds both result sets for suggestions.
-    private func lookUp(_ title: String, platforms: Set<Int>) async throws -> (TGDBSearch, TGDBGame?) {
+    /// `filter` asks TheGamesDB for the platforms only (ROMs); otherwise every platform comes back for suggestions.
+    private func lookUp(_ title: String, platforms: Set<Int>, filter: Bool) async throws -> (TGDBSearch, TGDBGame?) {
         guard let service else { throw TGDBError.noKey }
-        var search = try await service.games(named: title)
+        let only = filter ? platforms : nil
+        var search = try await service.games(named: title, platforms: only)
         if let game = TitleMatcher.best(for: title, in: search.games, platforms: platforms) { return (search, game) }
         guard let base = TitleMatcher.baseTitle(title) else { return (search, nil) }
-        let more = try await service.games(named: base)
+        let more = try await service.games(named: base, platforms: only)
         search.games += more.games.filter { game in !search.games.contains { $0.id == game.id } }
         search.boxart.merge(more.boxart) { old, _ in old }
         search.platforms.merge(more.platforms) { old, _ in old }
@@ -142,43 +185,52 @@ public actor MetadataSync {
 
     public func syncPending(progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> SyncReport {
         // A ROM whose system is not chosen yet waits: matching it against every platform would guess.
-        let pending: [(id: Int64, title: String, platform: String?)] = try await library.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT e.id, e.title, e.platform FROM entry e JOIN entry_file f ON f.entry_id = e.id
+        // Without a TheGamesDB key ROMs wait too; only Steam is asked, and only about Mac and streamed games.
+        let noKey = service == nil
+        let (pending, waiting): ([(id: Int64, title: String, platform: String?)], Int) = try await library.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT e.id, e.title, e.platform, f.kind FROM entry e JOIN entry_file f ON f.entry_id = e.id
                 WHERE NOT EXISTS (SELECT 1 FROM lookup l WHERE l.entry_id = e.id)
                   AND NOT EXISTS (SELECT 1 FROM match m WHERE m.entry_id = e.id)
                   AND NOT (f.kind = 'rom' AND e.platform IS NULL)
                 ORDER BY e.added_at DESC, e.id
-                """).map { ($0["id"], $0["title"], $0["platform"]) }
+                """)
+            let roms = rows.filter { $0["kind"] == "rom" }
+            let asked = noKey ? rows.filter { $0["kind"] != "rom" } : rows
+            return (asked.map { ($0["id"], $0["title"], $0["platform"]) }, noKey ? roms.count : 0)
         }
-        var report = SyncReport()
+        var report = SyncReport(waitingForKey: waiting)
         guard !pending.isEmpty else { return report }
         try prepare()
+        steamPaused = false; tgdbPaused = false
 
         for (index, entry) in pending.enumerated() {
             progress?(index, pending.count)
-            if let left = report.remainingAllowance, left < stopBelow {
-                report.stoppedEarly = "Monthly allowance nearly used (\(left) left)."
-                break
+            if let left = report.remainingAllowance, left < stopBelow, !tgdbPaused {
+                tgdbPaused = true   // keep a little for manual retries; Steam goes on
+                report.stoppedEarly = "TheGamesDB monthly allowance nearly used (\(left) left)."
             }
             do {
                 let found = try await find(entry.title, platform: entry.platform)
                 switch found {
-                case .tgdb(_, let search), .miss(let search?):
+                case .tgdb(_, let search), .miss(let search):
                     report.remainingAllowance = search.remaining ?? report.remainingAllowance
                 default: break
                 }
-                if try await apply(found, entryID: entry.id, title: entry.title, platform: entry.platform) != nil {
-                    report.matched += 1
-                } else {
-                    report.noMatch += 1
+                switch try await apply(found, entryID: entry.id, title: entry.title, platform: entry.platform) {
+                case .matched: report.matched += 1
+                case .missed: report.noMatch += 1
+                case .deferred: continue   // nothing was asked; no pause needed
                 }
-            } catch TGDBError.quotaExhausted {
-                report.stoppedEarly = TGDBError.quotaExhausted.localizedDescription
+            } catch is URLError {
+                report.stoppedEarly = "Offline. Matching goes on next time."
                 break
+            } catch {
+                report.failed += 1   // this entry stays pending; the rest go on
             }
             try await Task.sleep(for: pause)
         }
+        if tgdbPaused, report.stoppedEarly == nil { report.stoppedEarly = TGDBError.quotaExhausted.localizedDescription }
         progress?(pending.count, pending.count)
         return report
     }
@@ -298,7 +350,10 @@ public actor MetadataSync {
                     SELECT ?, id, ? FROM platform WHERE tgdb_id = ?
                     """, arguments: [id, record.released, platform.id])
             }
-            try db.execute(sql: "DELETE FROM art WHERE game_id = ? AND kind IN ('cover', 'hero')", arguments: [id])
+            // Replace only the kinds that downloaded, so a failed download does not lose the old art.
+            for item in artRows {
+                try db.execute(sql: "DELETE FROM art WHERE game_id = ? AND kind = ?", arguments: [id, item.kind])
+            }
             for item in artRows {
                 try db.execute(sql: "INSERT INTO art(game_id, kind, url, sha256) VALUES (?, ?, ?, ?)",
                                arguments: [id, item.kind, item.url, item.sha])
@@ -307,6 +362,9 @@ public actor MetadataSync {
         }
 
         try await library.write { db in
+            // A game picked by hand while this lookup ran stays picked.
+            if state == "auto", try String.fetchOne(db, sql: "SELECT state FROM match WHERE entry_id = ?",
+                                                  arguments: [entryID]) == "override" { return }
             if state == "override" { try db.execute(sql: "DELETE FROM override WHERE entry_id = ?", arguments: [entryID]) }
             try db.execute(sql: "DELETE FROM suggestion WHERE entry_id = ?", arguments: [entryID])
             try db.execute(sql: """

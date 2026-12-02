@@ -70,7 +70,7 @@ struct LibraryGrid: View {
         ) {
             Button("Remove from Library", role: .destructive) { if let removing { model.remove(removing) } }
         } message: {
-            Text("The app or file itself is not deleted. Your edits and playtime for it are.")
+            Text("The app or file itself is not deleted. Your edits and launch history for it are.")
         }
         .animation(.smooth, value: genre)
         .animation(.smooth, value: tile)

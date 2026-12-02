@@ -51,7 +51,7 @@ struct GameActions {
     let play: () -> Void
     let toggleFavourite: () -> Void
     let edit: () -> Void
-    let wrongGame: () -> Void
+    let changeGame: () -> Void
     let remove: () -> Void
 }
 
@@ -73,7 +73,7 @@ private struct GameCommands: View {
         Button("Edit Details…") { actions?.edit() }
             .keyboardShortcut("i")
             .disabled(actions == nil)
-        Button("Wrong Game…") { actions?.wrongGame() }
+        Button("Change Game…") { actions?.changeGame() }
             .disabled(actions == nil)
         Divider()
         Button("Remove from Library…") { actions?.remove() }

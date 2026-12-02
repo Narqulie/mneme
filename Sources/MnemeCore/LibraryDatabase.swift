@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// The user's data: files, launch settings, matches, overrides, playtime.
+/// The user's data: games and their files, matches, local edits, favourites, launches.
 public enum LibraryDatabase {
     /// Opens `library.db` and attaches `catalogURL` read-only as `catalog` for joins.
     /// The catalog file must exist: create it first with `CatalogDatabase.openWriter`.
@@ -128,12 +128,21 @@ public enum LibraryDatabase {
         }
         schema.registerMigration("v6-stream-path") { db in
             // Streamed game paths no longer carry the host name (?host=…), so a host rename keeps them.
+            // A host renamed under 0.1.0 left the same game twice; both strip to one path. The first keeps it,
+            // the other copies are removed with everything that hangs off them (cascades do not run here).
             for table in ["entry_file", "dismissed"] {
                 try db.execute(sql: """
-                    UPDATE \(table) SET path = substr(path, 1, instr(path, '?') - 1)
+                    UPDATE OR IGNORE \(table) SET path = substr(path, 1, instr(path, '?') - 1)
                     WHERE path LIKE 'moonlight://%' AND instr(path, '?') > 0
                     """)
             }
+            try db.execute(sql: "DELETE FROM dismissed WHERE path LIKE 'moonlight://%?%'")
+            let leftovers = "SELECT entry_id FROM entry_file WHERE path LIKE 'moonlight://%?%'"
+            for table in ["match", "override", "lookup", "session", "suggestion"] {
+                try db.execute(sql: "DELETE FROM \(table) WHERE entry_id IN (\(leftovers))")
+            }
+            try db.execute(sql: "DELETE FROM entry WHERE id IN (\(leftovers))")
+            try db.execute(sql: "DELETE FROM entry_file WHERE path LIKE 'moonlight://%?%'")
         }
         return schema
     }

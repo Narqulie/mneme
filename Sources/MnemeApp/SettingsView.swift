@@ -19,7 +19,7 @@ struct SettingsView: View {
             } header: {
                 Text("TheGamesDB")
             } footer: {
-                Text("Covers, descriptions and genres come from thegamesdb.net. The free key allows about 1,000 lookups a month; Mneme looks up each game once, which takes two or three requests.")
+                Text("Mac and streamed games get covers and details from the Steam store, which needs no key. ROMs, and games Steam does not list, use thegamesdb.net. Its free key allows about 1,000 requests a month; each game is looked up once, which takes two or three.")
             }
         }
         .formStyle(.grouped)
@@ -33,7 +33,7 @@ struct SettingsView: View {
             key = ""
             stored = true
             message = "Saved. Matching your games now; ⇧⌘R retries the ones not found."
-            Task { await model.syncMetadata() }
+            Task { await model.syncMetadata(newKey: true) }
         } catch { message = error.localizedDescription }
     }
 
