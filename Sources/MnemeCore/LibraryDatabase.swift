@@ -36,7 +36,7 @@ public enum LibraryDatabase {
                 table.column("entry_id", .integer).notNull().references("entry", onDelete: .cascade)
                 table.column("path", .text).notNull()
                 table.column("kind", .text).notNull()          // app | rom | steam | file
-                table.column("bookmark", .blob)                // security-scoped bookmark
+                table.column("bookmark", .blob)                // finds the file again after a move
                 table.column("hash", .text)
             }
             try db.create(table: "launch_profile") { table in
@@ -160,6 +160,10 @@ public enum LibraryDatabase {
                 table.column("entry_id", .integer).notNull().references("entry", onDelete: .cascade)
                 table.primaryKey(["collection_id", "entry_id"])
             }
+        }
+        schema.registerMigration("v9-watch-folder") { db in
+            // Folders rescanned at launch and when Mneme comes to the front.
+            try db.create(table: "watch_folder") { $0.column("path", .text).primaryKey() }
         }
         return schema
     }

@@ -24,6 +24,8 @@ struct GameItem: Identifiable, Hashable {
     var coverURL: URL?
     var heroURL: URL?
     var hue: Double
+    /// The app or file is not at its path (moved to another disk, deleted, or the disk is unplugged).
+    var missing: Bool
 
     var colors: [Color] {
         [Color(hue: hue, saturation: 0.75, brightness: 0.95),
@@ -52,6 +54,7 @@ struct GameItem: Identifiable, Hashable {
         path = entry.path
         kind = entry.kind
         platform = entry.platform
+        missing = entry.kind != "stream" && entry.kind != "steam" && !FileManager.default.fileExists(atPath: entry.path)
         coverURL = entry.coverSHA.flatMap { art[$0] } ?? entry.localCover.map { URL(fileURLWithPath: $0) }
         heroURL = entry.heroSHA.flatMap { art[$0] }
         hue = Self.hue(for: entry.title)
@@ -88,6 +91,8 @@ final class LibraryModel {
     private(set) var collections: [GameCollection] = []
     /// Sunshine hosts the Moonlight clients know, and whether each answered the last check (by platform key).
     private(set) var hosts: [StreamHost] = []
+    private(set) var watched: [String] = []
+    private var lastRescan = Date.distantPast
     private(set) var hostOnline: [String: Bool] = [:]
     /// A name being asked for: a new collection (with the game that asked, if any) or a rename.
     var naming: CollectionNaming?
@@ -168,6 +173,33 @@ final class LibraryModel {
         else { failure = "No game called \(key) in your library."; return }
         requestedGame = item.entryID
         if action == "play" { await play(item) }
+    }
+
+    /// Follows moved apps and files, then adds what is new in the watched folders. Runs at launch and
+    /// when Mneme comes to the front, at most every 30 seconds.
+    func refreshFiles() async {
+        guard let pool, Date().timeIntervalSince(lastRescan) > 30 else { return }
+        lastRescan = Date()
+        do {
+            let result = try await Task.detached {
+                try LibraryStore.relocateMoved(in: pool)
+                return try LibraryStore.rescanWatched(in: pool)
+            }.value
+            watched = try await pool.read { try LibraryStore.watchedFolders($0) }
+            if result.added > 0 {
+                flash("Added \(result.added) new \(result.added == 1 ? "game" : "games") from watched folders")
+                await syncMetadata()
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    func setWatched(_ on: Bool, _ folder: URL) {
+        guard let pool else { return }
+        run { try LibraryStore.setWatched(on, folder: folder, in: pool) }
+        lastRescan = .distantPast
+        Task { await refreshFiles() }
     }
 
     /// Brings in games installed through the Steam client. Silent when Steam is absent.

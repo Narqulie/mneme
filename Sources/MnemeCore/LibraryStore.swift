@@ -100,7 +100,9 @@ public enum GameScanner {
 }
 
 public enum LibraryStore {
-    public static func add(urls: [URL], to pool: DatabasePool) throws -> AddResult {
+    /// `fromWatch`: a rescan of a watched folder, which leaves out games removed by hand. Adding by hand
+    /// brings a removed game back.
+    public static func add(urls: [URL], to pool: DatabasePool, fromWatch: Bool = false) throws -> AddResult {
         var result = AddResult()
         let now = Int64(Date().timeIntervalSince1970)
         // Scan before opening the write transaction: other writes (favourites, edits) wait on it.
@@ -113,8 +115,12 @@ public enum LibraryStore {
                     let exists = try Bool.fetchOne(
                         db, sql: "SELECT EXISTS(SELECT 1 FROM entry_file WHERE path = ?)", arguments: [path]) ?? false
                     if exists { result.skipped += 1; continue }
+                    if fromWatch, try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ?)",
+                                                    arguments: [path]) == true { continue }
+                    try db.execute(sql: "DELETE FROM dismissed WHERE path = ?", arguments: [path])
                     try insert(db, title: candidate.title, path: path, kind: candidate.kind,
-                               platform: candidate.platform, cover: nil, at: now)
+                               platform: candidate.platform, cover: nil, at: now,
+                               bookmark: try? candidate.url.bookmarkData())
                     result.added += 1
                 }
             }
@@ -123,11 +129,76 @@ public enum LibraryStore {
     }
 
     private static func insert(_ db: Database, title: String, path: String, kind: String, platform: String?,
-                               cover: String?, at time: Int64) throws {
+                               cover: String?, at time: Int64, bookmark: Data? = nil) throws {
         try db.execute(sql: "INSERT INTO entry(title, added_at, platform, local_cover) VALUES (?, ?, ?, ?)",
                        arguments: [title, time, platform, cover])
-        try db.execute(sql: "INSERT INTO entry_file(entry_id, path, kind) VALUES (?, ?, ?)",
-                       arguments: [db.lastInsertedRowID, path, kind])
+        try db.execute(sql: "INSERT INTO entry_file(entry_id, path, kind, bookmark) VALUES (?, ?, ?, ?)",
+                       arguments: [db.lastInsertedRowID, path, kind, bookmark])
+    }
+
+    /// Follows games whose app or file moved or was renamed (a bookmark finds it on the same disk),
+    /// so favourites, edits and play time stay. Files without a bookmark get one while they are in place.
+    /// Returns how many were found at a new path.
+    @discardableResult
+    public static func relocateMoved(in pool: DatabasePool) throws -> Int {
+        let files = try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, path, bookmark FROM entry_file WHERE kind IN ('app', 'executable', 'rom')")
+                .map { (id: $0["id"] as Int64, path: $0["path"] as String, bookmark: $0["bookmark"] as Data?) }
+        }
+        var updates: [(id: Int64, path: String?, bookmark: Data)] = []
+        for file in files {
+            if FileManager.default.fileExists(atPath: file.path) {
+                if file.bookmark == nil, let mark = try? URL(fileURLWithPath: file.path).bookmarkData() {
+                    updates.append((file.id, nil, mark))
+                }
+                continue
+            }
+            guard let mark = file.bookmark else { continue }
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: mark, options: [.withoutUI, .withoutMounting],
+                                     bookmarkDataIsStale: &stale),
+                  FileManager.default.fileExists(atPath: url.path),
+                  !url.path.contains("/.Trash/") else { continue }
+            updates.append((file.id, url.standardizedFileURL.path, (try? url.bookmarkData()) ?? mark))
+        }
+        var moved = 0
+        try pool.write { db in
+            for update in updates {
+                if let path = update.path {
+                    // Another entry may already hold the new path (added again by hand); keep that one.
+                    guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM entry_file WHERE path = ?)",
+                                            arguments: [path]) == false else { continue }
+                    try db.execute(sql: "UPDATE entry_file SET path = ?, bookmark = ? WHERE id = ?",
+                                   arguments: [path, update.bookmark, update.id])
+                    moved += 1
+                } else {
+                    try db.execute(sql: "UPDATE entry_file SET bookmark = ? WHERE id = ?", arguments: [update.bookmark, update.id])
+                }
+            }
+        }
+        return moved
+    }
+
+    // MARK: Watched folders
+
+    public static func watchedFolders(_ db: Database) throws -> [String] {
+        try String.fetchAll(db, sql: "SELECT path FROM watch_folder ORDER BY path")
+    }
+
+    public static func setWatched(_ watched: Bool, folder: URL, in pool: DatabasePool) throws {
+        let path = folder.standardizedFileURL.path
+        try pool.write { db in
+            try db.execute(sql: watched ? "INSERT OR IGNORE INTO watch_folder(path) VALUES (?)"
+                                        : "DELETE FROM watch_folder WHERE path = ?", arguments: [path])
+        }
+    }
+
+    /// Adds what is new in the watched folders. Folders that are not there (an unplugged disk) are skipped.
+    public static func rescanWatched(in pool: DatabasePool) throws -> AddResult {
+        let folders = try pool.read { try watchedFolders($0) }
+            .filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+        guard !folders.isEmpty else { return AddResult() }
+        return try add(urls: folders, to: pool, fromWatch: true)
     }
 
     /// Adds games Moonlight knows that are not in the library yet and were not removed by hand.
@@ -265,10 +336,10 @@ public enum LibraryStore {
     /// the next time the game is added.
     public static func remove(entryID: Int64, in pool: DatabasePool) throws {
         try pool.write { db in
-            // A streamed or Steam game would come back with the next import; remember it was removed.
+            // A streamed, Steam or watched-folder game would come back with the next import or rescan;
+            // remember it was removed. Adding it again by hand clears this.
             try db.execute(sql: """
-                INSERT OR IGNORE INTO dismissed(path)
-                SELECT path FROM entry_file WHERE entry_id = ? AND kind IN ('stream', 'steam')
+                INSERT OR IGNORE INTO dismissed(path) SELECT path FROM entry_file WHERE entry_id = ?
                 """, arguments: [entryID])
             try db.execute(sql: "DELETE FROM entry WHERE id = ?", arguments: [entryID])
         }

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var key = ""
     @State private var stored = Keychain.tgdbKey() != nil
     @State private var message: String?
+    @State private var choosingFolder = false
 
     var body: some View {
         Form {
@@ -21,8 +22,26 @@ struct SettingsView: View {
             } footer: {
                 Text("Mac and streamed games get covers and details from the Steam store, which needs no key. ROMs, and games Steam does not list, use thegamesdb.net. Its free key allows about 1,000 requests a month; each game is looked up once, which takes two or three.")
             }
+            Section {
+                ForEach(model.watched, id: \.self) { path in
+                    HStack {
+                        Label((path as NSString).abbreviatingWithTildeInPath, systemImage: "folder")
+                        Spacer()
+                        Button("Stop Watching", systemImage: "minus.circle") { model.setWatched(false, URL(fileURLWithPath: path)) }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                }
+                Button("Watch a Folder…") { choosingFolder = true }
+            } header: {
+                Text("Watched Folders")
+            } footer: {
+                Text("New games in these folders are added when Mneme starts or comes to the front. Removing a game from the library keeps it out.")
+            }
         }
         .formStyle(.grouped)
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { model.setWatched(true, url) }
+        }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
     }

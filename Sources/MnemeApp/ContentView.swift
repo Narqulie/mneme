@@ -220,6 +220,9 @@ struct ContentView: View {
             if note.object as? CouchInput == .toggle, !model.couchMode { model.couchMode = true }
         }
         .task { ControllerInput.shared.start() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.refreshFiles() }
+        }
         .onChange(of: model.requestedGame) {
             guard let id = model.requestedGame else { return }
             model.requestedGame = nil
@@ -245,7 +248,10 @@ struct ContentView: View {
         .animation(.smooth, value: dropTargeted)
         .animation(.smooth, value: model.notice)
         .task {
-            Task { await model.importStreams(); await model.importSteam(); await model.syncMetadata() }
+            Task {
+                await model.importStreams(); await model.importSteam(); await model.refreshFiles()
+                await model.syncMetadata()
+            }
             Task {
                 while !Task.isCancelled {   // host status: now, then once a minute
                     await model.refreshHosts()

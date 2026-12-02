@@ -105,3 +105,51 @@ import Testing
         #expect(entry.playSeconds == 3_600 + 1_800 && entry.weekSeconds == 1_800)
     }
 }
+
+@Suite struct MovedAndWatchedTests {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-move-\(UUID().uuidString)")
+
+    func pool() throws -> DatabasePool {
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        return try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+    }
+
+    func makeApp(_ path: String) throws -> URL {
+        let app = dir.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        return app
+    }
+
+    @Test func aMovedAppKeepsItsEntry() throws {
+        let pool = try pool()
+        let app = try makeApp("Games/Hades.app")
+        _ = try LibraryStore.add(urls: [app], to: pool)
+        let id = try #require(try pool.read { try LibraryStore.entries($0) }.first).id
+        try LibraryStore.setFavourite(true, entryID: id, in: pool)
+
+        let moved = dir.appendingPathComponent("Elsewhere/Hades Renamed.app")
+        try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: app, to: moved)
+        #expect(try LibraryStore.relocateMoved(in: pool) == 1)
+        let entry = try #require(try pool.read { try LibraryStore.entries($0) }.first)
+        #expect(entry.id == id && entry.favourite && entry.path == moved.standardizedFileURL.path)
+        #expect(try LibraryStore.relocateMoved(in: pool) == 0)
+    }
+
+    @Test func watchedFoldersAddNewGames_butNotOnesRemovedByHand() throws {
+        let pool = try pool()
+        let games = dir.appendingPathComponent("Games")
+        _ = try makeApp("Games/Celeste.app")
+        try LibraryStore.setWatched(true, folder: games, in: pool)
+        #expect(try LibraryStore.rescanWatched(in: pool).added == 1)
+        _ = try makeApp("Games/Hades.app")
+        #expect(try LibraryStore.rescanWatched(in: pool).added == 1)
+
+        let hades = try #require(try pool.read { try LibraryStore.entries($0) }.first { $0.title == "Hades" })
+        try LibraryStore.remove(entryID: hades.id, in: pool)
+        #expect(try LibraryStore.rescanWatched(in: pool).added == 0)
+        #expect(try LibraryStore.add(urls: [games.appendingPathComponent("Hades.app")], to: pool).added == 1)   // by hand
+        try LibraryStore.setWatched(false, folder: games, in: pool)
+        #expect(try pool.read { try LibraryStore.watchedFolders($0) }.isEmpty)
+    }
+}

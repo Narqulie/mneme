@@ -209,8 +209,16 @@ struct CoverCard: View {
             // Fixed 3:4 frame first, art second: boxart of any proportion cannot change the row height.
             Color.clear
                 .aspectRatio(3.0 / 4.0, contentMode: .fit)
-                .overlay { CoverArt(game: game) }
+                .overlay { CoverArt(game: game).opacity(game.missing ? 0.45 : 1) }
                 .overlay { if let pointer { PointerLight(at: pointer) } }
+                .overlay(alignment: .bottomLeading) {
+                    if game.missing {
+                        Label("Missing", systemImage: "questionmark.folder")
+                            .font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 4)
+                            .glassEffect(.regular, in: .capsule).padding(8)
+                            .help("Not found at \(game.path). Move it back, connect its disk, or remove it.")
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     // A favourite stays visible as a filled heart; an empty one appears on hover.
                     if game.favourite || pointer != nil {

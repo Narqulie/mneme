@@ -217,6 +217,11 @@ struct GameDetail: View {
                     Text("Play asks Steam to start it, with the Steam overlay and cloud saves. Play time is not counted for these.")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
+                    if game.missing {
+                        Label("Not found here. Move it back or connect its disk; a move on the same disk is followed by itself.",
+                              systemImage: "questionmark.folder")
+                            .font(.callout).foregroundStyle(.orange)
+                    }
                     HStack {
                         Text(game.path).font(.callout.monospaced()).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
