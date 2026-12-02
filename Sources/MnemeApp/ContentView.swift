@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 enum SidebarItem: Hashable {
     case library, favourites, recent, needsALook
     case platform(String?)   // a GamePlatform key or stream:<host>; nil for Mac apps
+    case collection(Int64)
 
     var title: String {
         switch self {
@@ -13,6 +14,7 @@ enum SidebarItem: Hashable {
         case .recent: "Recently Played"
         case .needsALook: "Needs a Look"
         case .platform(let key): GamePlatform.displayName(key)
+        case .collection: "Collection"   // ContentView shows the collection's own name
         }
     }
     var symbol: String {
@@ -22,6 +24,7 @@ enum SidebarItem: Hashable {
         case .recent: "clock"
         case .needsALook: "questionmark.circle"
         case .platform(let key): GamePlatform.symbol(key)
+        case .collection: "rectangle.stack"
         }
     }
 }
@@ -48,6 +51,9 @@ struct ContentView: View {
         case .needsALook: list = list.filter { !$0.matched }
         case .platform(let key): list = list.filter { $0.placed && $0.platform == key }
         case .recent: list = list.filter { $0.lastPlayed != nil }   // the grid sorts by last played
+        case .collection(let id):
+            let members = model.collections.first { $0.id == id }?.entries ?? []
+            list = list.filter { members.contains($0.entryID) }
         default: break
         }
         if !search.isEmpty {
@@ -60,9 +66,14 @@ struct ContentView: View {
 
     /// A sidebar row. The tag goes after the badge: the other way round the List cannot select it.
     private func row(_ item: SidebarItem, count: Int) -> some View {
-        Label(item.title, systemImage: item.symbol)
+        Label(title(item), systemImage: item.symbol)
             .badge(count)
             .tag(item)
+    }
+
+    private func title(_ item: SidebarItem) -> String {
+        if case .collection(let id) = item { return model.collections.first { $0.id == id }?.name ?? "Collection" }
+        return item.title
     }
 
     private var emptyTitle: String {
@@ -70,6 +81,7 @@ struct ContentView: View {
         case .favourites: "No favourites yet"
         case .needsALook: "Nothing needs a look"
         case .recent: "Nothing played yet"
+        case .collection: "Nothing in this collection"
         default: "No games here"
         }
     }
@@ -79,6 +91,7 @@ struct ContentView: View {
         case .favourites: "Click the heart on a game to keep it here."
         case .needsALook: "Games with no catalog match show up here."
         case .recent: "Games you start from Mneme show up here."
+        case .collection: "Right-click a cover, or use More on a game page, and choose Add to Collection."
         default: "Try a different search."
         }
     }
@@ -97,6 +110,25 @@ struct ContentView: View {
                         ForEach(platforms, id: \.self) { key in
                             row(.platform(key), count: model.items.filter { $0.placed && $0.platform == key }.count)
                         }
+                    }
+                }
+                Section {
+                    ForEach(model.collections) { collection in
+                        row(.collection(collection.id), count: collection.entries.count)
+                            .contextMenu {
+                                Button("Rename…") { model.naming = .rename(collection) }
+                                Button("Delete Collection", role: .destructive) {
+                                    if selection == .collection(collection.id) { selection = .library }
+                                    model.deleteCollection(collection)
+                                }
+                            }
+                    }
+                } header: {
+                    HStack {
+                        Text("Collections")
+                        Spacer()
+                        Button("New Collection", systemImage: "plus") { model.naming = .new(entryID: nil) }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
                     }
                 }
             }
@@ -127,7 +159,7 @@ struct ContentView: View {
                             .id(selection)   // each list starts with its own sort and no genre filter
                     }
                 }
-                .navigationTitle(selection?.title ?? "Library")
+                .navigationTitle(selection.map(title) ?? "Library")
                 // Resolve by id so the page follows edits, matches and favourites as the library changes.
                 .navigationDestination(for: Int64.self) { id in
                     if let game = model.items.first(where: { $0.id == id }) {
@@ -174,6 +206,9 @@ struct ContentView: View {
                     .glassEffect(.regular, in: .capsule).padding(14).allowsHitTesting(false)
             }
         }
+        .sheet(item: $model.naming) { naming in
+            CollectionNameSheet(naming: naming) { model.finishNaming($0) } cancel: { model.naming = nil }
+        }
         .alert("Something went wrong", isPresented: .init(
             get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
@@ -208,4 +243,32 @@ private struct Toast: View {
             .padding(.top, 12)
             .transition(.move(edge: .top).combined(with: .opacity))
     }
+}
+
+/// Asks for a collection's name: new, or a rename with the current name filled in.
+private struct CollectionNameSheet: View {
+    let naming: CollectionNaming
+    let done: (String) -> Void
+    let cancel: () -> Void
+    @State private var name = ""
+
+    var body: some View {
+        Form {
+            TextField("Name", text: $name, prompt: Text("Co-op, Short sessions, …"))
+                .onSubmit { done(name) }
+        }
+        .formStyle(.grouped)
+        .frame(width: 360)
+        .navigationTitle(isRename ? "Rename Collection" : "New Collection")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isRename ? "Rename" : "Create") { done(name) }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .onAppear { if case .rename(let collection) = naming { name = collection.name } }
+    }
+
+    private var isRename: Bool { if case .rename = naming { true } else { false } }
 }

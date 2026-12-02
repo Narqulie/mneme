@@ -277,3 +277,53 @@ public enum LibraryStore {
         }
     }
 }
+
+/// A shelf of the user's own, and the games on it.
+public struct GameCollection: Sendable, Hashable, Identifiable {
+    public let id: Int64
+    public let name: String
+    public let entries: Set<Int64>
+}
+
+extension LibraryStore {
+    public static func collections(_ db: Database) throws -> [GameCollection] {
+        let members = try Row.fetchAll(db, sql: "SELECT collection_id, entry_id FROM collection_entry")
+        let byCollection = Dictionary(grouping: members, by: { $0["collection_id"] as Int64 })
+        return try Row.fetchAll(db, sql: "SELECT id, name FROM collection ORDER BY name COLLATE NOCASE").map { row in
+            let id: Int64 = row["id"]
+            return GameCollection(id: id, name: row["name"], entries: Set((byCollection[id] ?? []).map { $0["entry_id"] }))
+        }
+    }
+
+    /// Creates a collection, optionally with a first game in it, and returns its id.
+    @discardableResult
+    public static func createCollection(_ name: String, adding entryID: Int64? = nil, in pool: DatabasePool) throws -> Int64 {
+        try pool.write { db in
+            try db.execute(sql: "INSERT INTO collection(name, created_at) VALUES (?, ?)",
+                           arguments: [name, Int64(Date().timeIntervalSince1970)])
+            let id = db.lastInsertedRowID
+            if let entryID {
+                try db.execute(sql: "INSERT INTO collection_entry(collection_id, entry_id) VALUES (?, ?)", arguments: [id, entryID])
+            }
+            return id
+        }
+    }
+
+    public static func renameCollection(_ id: Int64, to name: String, in pool: DatabasePool) throws {
+        try pool.write { try $0.execute(sql: "UPDATE collection SET name = ? WHERE id = ?", arguments: [name, id]) }
+    }
+
+    /// Deletes the shelf only; the games stay in the library.
+    public static func deleteCollection(_ id: Int64, in pool: DatabasePool) throws {
+        try pool.write { try $0.execute(sql: "DELETE FROM collection WHERE id = ?", arguments: [id]) }
+    }
+
+    public static func setMember(_ member: Bool, entryID: Int64, collectionID: Int64, in pool: DatabasePool) throws {
+        try pool.write { db in
+            try db.execute(sql: member
+                ? "INSERT OR IGNORE INTO collection_entry(collection_id, entry_id) VALUES (?, ?)"
+                : "DELETE FROM collection_entry WHERE collection_id = ? AND entry_id = ?",
+                arguments: [collectionID, entryID])
+        }
+    }
+}

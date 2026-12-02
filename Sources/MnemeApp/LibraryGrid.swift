@@ -90,6 +90,7 @@ struct LibraryGrid: View {
         Button("Play", systemImage: "play") { Task { await model.play(game) } }
         Button(game.favourite ? "Remove from Favourites" : "Add to Favourites",
                systemImage: game.favourite ? "heart.slash" : "heart") { model.toggleFavourite(game) }
+        CollectionMenu(game: game, model: model)
         if game.kind != "stream" {
             Button("Show in Finder", systemImage: "folder") { game.reveal() }
         }

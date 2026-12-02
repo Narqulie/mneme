@@ -60,3 +60,28 @@ import Testing
         #expect(titles == ["Celeste", "Hades II"])
     }
 }
+
+@Suite struct CollectionTests {
+    @Test func collectionsHoldGames_andDeletingEitherSideLeavesTheOther() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-coll-\(UUID().uuidString)")
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let streams = [StreamGame(hostID: "A", hostName: "PC", appID: "1", name: "Hades", boxart: nil),
+                       StreamGame(hostID: "A", hostName: "PC", appID: "2", name: "Celeste", boxart: nil)]
+        _ = try LibraryStore.importStreams(streams, into: pool)
+        let ids = try pool.read { try LibraryStore.entries($0) }.map(\.id)
+
+        let coop = try LibraryStore.createCollection("Co-op", adding: ids[0], in: pool)
+        try LibraryStore.setMember(true, entryID: ids[1], collectionID: coop, in: pool)
+        try LibraryStore.renameCollection(coop, to: "Co-op with Astrid", in: pool)
+        var shelves = try pool.read { try LibraryStore.collections($0) }
+        #expect(shelves.map(\.name) == ["Co-op with Astrid"] && shelves[0].entries == Set(ids))
+
+        try LibraryStore.remove(entryID: ids[0], in: pool)              // the game goes, the shelf stays
+        shelves = try pool.read { try LibraryStore.collections($0) }
+        #expect(shelves[0].entries == [ids[1]])
+        try LibraryStore.deleteCollection(coop, in: pool)               // the shelf goes, the game stays
+        #expect(try pool.read { try LibraryStore.collections($0) }.isEmpty)
+        #expect(try pool.read { try LibraryStore.entries($0) }.count == 1)
+    }
+}

@@ -40,6 +40,8 @@ struct GameDetail: View {
                     .tint(game.favourite ? .pink : nil)
                 Menu("More", systemImage: "ellipsis") {
                     Button("Edit Details…", systemImage: "pencil") { editing = true }
+                    CollectionMenu(game: game, model: model)
+                    Divider()
                     Button("Reset Edits", systemImage: "arrow.uturn.backward") { model.resetEdits(game) }
                         .disabled(!game.edited)
                     Divider()

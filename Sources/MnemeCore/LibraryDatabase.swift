@@ -148,6 +148,19 @@ public enum LibraryDatabase {
             // Possible Matches can come from Steam too; the listing JSON is read by source.
             try db.alter(table: "suggestion") { $0.add(column: "source", .text).notNull().defaults(to: "tgdb") }
         }
+        schema.registerMigration("v8-collections") { db in
+            // The user's own shelves. A game can be on any number of them; removing either side cascades.
+            try db.create(table: "collection") { table in
+                table.autoIncrementedPrimaryKey("id")
+                table.column("name", .text).notNull()
+                table.column("created_at", .integer).notNull()
+            }
+            try db.create(table: "collection_entry") { table in
+                table.column("collection_id", .integer).notNull().references("collection", onDelete: .cascade)
+                table.column("entry_id", .integer).notNull().references("entry", onDelete: .cascade)
+                table.primaryKey(["collection_id", "entry_id"])
+            }
+        }
         return schema
     }
 }

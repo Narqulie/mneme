@@ -75,6 +75,9 @@ final class LibraryModel {
     private(set) var items: [GameItem] = []
     /// Emulator picked per platform key; platforms without a pick use the first installed one.
     private(set) var emulators: [String: Emulator] = [:]
+    private(set) var collections: [GameCollection] = []
+    /// A name being asked for: a new collection (with the game that asked, if any) or a rename.
+    var naming: CollectionNaming?
     let installed = Installed.system
     private(set) var syncStatus: String?
     var notice: String?
@@ -99,10 +102,11 @@ final class LibraryModel {
     func observe() async {
         guard let pool else { return }
         let stream = ValueObservation.tracking { db in
-            (try LibraryStore.entries(db), try LibraryStore.emulatorChoices(db))
+            (try LibraryStore.entries(db), try LibraryStore.emulatorChoices(db), try LibraryStore.collections(db))
         }.values(in: pool)
         do {
-            for try await (entries, choices) in stream {
+            for try await (entries, choices, shelves) in stream {
+                collections = shelves
                 let art = GameItem.cachedArt()
                 items = entries.map { GameItem(entry: $0, art: art) }
                 emulators = choices
@@ -244,6 +248,28 @@ final class LibraryModel {
         run { try LibraryStore.setEdits(changes, entryID: id, in: pool) }
     }
 
+    // MARK: Collections
+
+    func finishNaming(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard let pool, let naming, !name.isEmpty else { naming = nil; return }
+        switch naming {
+        case .new(let entryID): run { try LibraryStore.createCollection(name, adding: entryID, in: pool) }
+        case .rename(let collection): run { try LibraryStore.renameCollection(collection.id, to: name, in: pool) }
+        }
+        self.naming = nil
+    }
+
+    func deleteCollection(_ collection: GameCollection) {
+        guard let pool else { return }
+        run { try LibraryStore.deleteCollection(collection.id, in: pool) }
+    }
+
+    func setMember(_ member: Bool, _ item: GameItem, _ collection: GameCollection) {
+        guard let pool else { return }
+        run { try LibraryStore.setMember(member, entryID: item.entryID, collectionID: collection.id, in: pool) }
+    }
+
     func removeMatch(_ item: GameItem) {
         guard let pool else { return }
         run { try LibraryStore.removeMatch(entryID: item.entryID, in: pool) }
@@ -326,5 +352,34 @@ enum Launcher {
     struct Refused: LocalizedError {
         let path: String
         var errorDescription: String? { "macOS would not open \(path)." }
+    }
+}
+
+enum CollectionNaming: Identifiable {
+    case new(entryID: Int64?)
+    case rename(GameCollection)
+    var id: String {
+        switch self {
+        case .new(let entryID): "new-\(entryID ?? 0)"
+        case .rename(let collection): "rename-\(collection.id)"
+        }
+    }
+}
+
+/// "Add to Collection" for a game's menus: a check per collection and New Collection….
+struct CollectionMenu: View {
+    let game: GameItem
+    let model: LibraryModel
+
+    var body: some View {
+        Menu("Add to Collection", systemImage: "rectangle.stack.badge.plus") {
+            ForEach(model.collections) { collection in
+                Toggle(collection.name, isOn: Binding(
+                    get: { collection.entries.contains(game.entryID) },
+                    set: { model.setMember($0, game, collection) }))
+            }
+            if !model.collections.isEmpty { Divider() }
+            Button("New Collection…") { model.naming = .new(entryID: game.entryID) }
+        }
     }
 }
