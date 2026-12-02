@@ -30,20 +30,22 @@ public enum RematchResult: Sendable, Equatable {
     case keptManual   // the user picked this game by hand; automatic matching leaves it alone
 }
 
-/// Looks up library entries that have no catalog match on TheGamesDB, writes what it finds into
-/// `catalog.db` (reference data, art cache) and the match into `library.db`.
+/// Looks up library entries that have no catalog match, writes what it finds into `catalog.db`
+/// (reference data, art cache) and the match into `library.db`. Mac and streamed games try Steam first
+/// and TheGamesDB second; ROMs use TheGamesDB only. Either source may be missing (no TheGamesDB key).
 /// Catalog rows are written first so the library observation reads complete data when it fires.
 public actor MetadataSync {
-    private let service: any TGDBService
+    private let service: (any TGDBService)?
+    private let steam: (any SteamService)?
     private let catalog: DatabasePool
     private let library: DatabasePool
     private let artDirectory: URL
     private let pause: Duration
     private let stopBelow = 15   // keep a little of the monthly allowance for manual retries
 
-    public init(service: any TGDBService, catalog: DatabasePool, library: DatabasePool,
+    public init(service: (any TGDBService)?, steam: (any SteamService)?, catalog: DatabasePool, library: DatabasePool,
                 artDirectory: URL, pause: Duration = .milliseconds(400)) {
-        self.service = service; self.catalog = catalog; self.library = library
+        self.service = service; self.steam = steam; self.catalog = catalog; self.library = library
         self.artDirectory = artDirectory; self.pause = pause
     }
 
@@ -55,6 +57,7 @@ public actor MetadataSync {
     /// Every listing TheGamesDB has for `query`, on any platform. Exact title matches on Mac OS or PC
     /// come first. This is for a person to choose from; nothing here is applied automatically.
     public func candidates(for query: String, platform: String? = nil) async throws -> [MatchCandidate] {
+        guard let service else { throw TGDBError.noKey }
         let search = try await service.games(named: query)
         let wanted = TitleMatcher.normalize(query)
         let preferred = GamePlatform.catalogPlatforms(platform)
@@ -68,8 +71,8 @@ public actor MetadataSync {
     /// Manual choice: stored as state `override`, replaces the old match and clears the old game's local edits.
     public func choose(_ candidate: MatchCandidate, for entryID: Int64) async throws {
         try prepare()
-        try await store(candidate.game, search: candidate.search, references: try await loadReferences(),
-                        entryID: entryID, state: "override", method: "manual")
+        try await save(try await record(candidate.game, search: candidate.search), entryID: entryID,
+                       state: "override", method: "manual")
     }
 
     /// Runs the automatic match again for one entry that already exists in the library.
@@ -81,22 +84,51 @@ public actor MetadataSync {
         }
         guard let found else { return .noMatch }
         if found.state == "override" { return .keptManual }
-        let title = found.title
         try prepare()
-        let platforms = GamePlatform.catalogPlatforms(found.platform)
-        let (search, game) = try await lookUp(title, platforms: platforms)
-        guard let game else {
-            try await recordMiss(entryID, title: title, search: search, preferred: platforms)
-            return .noMatch
+        let name = try await apply(try await find(found.title, platform: found.platform), entryID: entryID,
+                                   title: found.title, platform: found.platform)
+        return name.map(RematchResult.matched) ?? .noMatch
+    }
+
+    /// What one lookup found.
+    private enum Found {
+        case steam(SteamGame)
+        case tgdb(TGDBGame, TGDBSearch)
+        case miss(TGDBSearch?)   // the TheGamesDB search, for suggestions; nil when there is no key
+    }
+
+    /// Mac and streamed games: Steam first (an exact title, no allowance used), then TheGamesDB.
+    /// A Steam failure (offline, rate limit) falls through to TheGamesDB.
+    private func find(_ title: String, platform: String?) async throws -> Found {
+        if GamePlatform.isDesktop(platform), let steam, let game = try? await steam.exactMatch(for: title) {
+            return .steam(game)
         }
-        try await store(game, search: search, references: try await loadReferences(), entryID: entryID,
-                        state: "auto", method: "title")
-        return .matched(game.gameTitle)
+        guard service != nil else { return .miss(nil) }
+        let (search, game) = try await lookUp(title, platforms: GamePlatform.catalogPlatforms(platform))
+        return game.map { .tgdb($0, search) } ?? .miss(search)
+    }
+
+    /// Writes a found game as the entry's automatic match, or records the miss. Returns the matched name.
+    private func apply(_ found: Found, entryID: Int64, title: String, platform: String?) async throws -> String? {
+        switch found {
+        case .steam(let game):
+            try await save(record(game), entryID: entryID, state: "auto", method: "title")
+            return game.name
+        case .tgdb(let game, let search):
+            try await save(try await record(game, search: search), entryID: entryID, state: "auto", method: "title")
+            return game.gameTitle
+        case .miss(let search?):
+            try await recordMiss(entryID, title: title, search: search, preferred: GamePlatform.catalogPlatforms(platform))
+            return nil
+        case .miss(nil):
+            return nil   // not recorded: without a TheGamesDB key the next sync tries again
+        }
     }
 
     /// Searches by title; with no exact match and an edition suffix ("Metro Exodus Enhanced Edition"),
     /// searches once more for the base title. The returned search holds both result sets for suggestions.
     private func lookUp(_ title: String, platforms: Set<Int>) async throws -> (TGDBSearch, TGDBGame?) {
+        guard let service else { throw TGDBError.noKey }
         var search = try await service.games(named: title)
         if let game = TitleMatcher.best(for: title, in: search.games, platforms: platforms) { return (search, game) }
         guard let base = TitleMatcher.baseTitle(title) else { return (search, nil) }
@@ -122,7 +154,6 @@ public actor MetadataSync {
         var report = SyncReport()
         guard !pending.isEmpty else { return report }
         try prepare()
-        let references = try await loadReferences()
 
         for (index, entry) in pending.enumerated() {
             progress?(index, pending.count)
@@ -131,15 +162,15 @@ public actor MetadataSync {
                 break
             }
             do {
-                let platforms = GamePlatform.catalogPlatforms(entry.platform)
-                let (search, found) = try await lookUp(entry.title, platforms: platforms)
-                report.remainingAllowance = search.remaining ?? report.remainingAllowance
-                if let game = found {
-                    try await store(game, search: search, references: references, entryID: entry.id,
-                                    state: "auto", method: "title")
+                let found = try await find(entry.title, platform: entry.platform)
+                switch found {
+                case .tgdb(_, let search), .miss(let search?):
+                    report.remainingAllowance = search.remaining ?? report.remainingAllowance
+                default: break
+                }
+                if try await apply(found, entryID: entry.id, title: entry.title, platform: entry.platform) != nil {
                     report.matched += 1
                 } else {
-                    try await recordMiss(entry.id, title: entry.title, search: search, preferred: platforms)
                     report.noMatch += 1
                 }
             } catch TGDBError.quotaExhausted {
@@ -170,6 +201,7 @@ public actor MetadataSync {
             return TGDBReferences(genres: cached["genre"] ?? [:], developers: cached["developer"] ?? [:],
                                   publishers: cached["publisher"] ?? [:])
         }
+        guard let service else { throw TGDBError.noKey }
         let fresh = try await service.references()
         try await catalog.write { db in
             for (kind, names) in [("genre", fresh.genres), ("developer", fresh.developers), ("publisher", fresh.publishers)] {
@@ -182,38 +214,64 @@ public actor MetadataSync {
         return fresh
     }
 
-    private func store(_ game: TGDBGame, search: TGDBSearch, references: TGDBReferences, entryID: Int64,
-                       state: String, method: String) async throws {
+    /// A catalog game from either source, ready to be written.
+    private struct CatalogRecord {
+        let source: String            // tgdb | steam: the game is keyed by game.<source>_id
+        let sourceID: Int
+        let name: String
+        let summary: String?
+        let released: Int64?
+        let genres: [String]
+        let developers: [String]
+        let publishers: [String]
+        let platform: (id: Int, name: String)?   // TheGamesDB platform listing
+        let art: [(kind: String, urls: [URL])]   // per kind, the first URL that downloads is kept
+    }
+
+    private func record(_ game: TGDBGame, search: TGDBSearch) async throws -> CatalogRecord {
+        guard let service else { throw TGDBError.noKey }
+        let references = try await loadReferences()
         let images = try await service.images(gameID: game.id)
         let coverFile = (search.boxart[game.id] ?? []).first { $0.side == "front" } ?? search.boxart[game.id]?.first
         let hero = images.images.first { $0.type == "fanart" } ?? images.images.first { $0.type == "screenshot" }
+        return CatalogRecord(
+            source: "tgdb", sourceID: game.id, name: game.gameTitle, summary: Self.clean(game.overview),
+            released: Self.parseDate(game.releaseDate),
+            genres: (game.genres ?? []).compactMap { references.genres[$0] },
+            developers: (game.developers ?? []).compactMap { references.developers[$0] },
+            publishers: (game.publishers ?? []).compactMap { references.publishers[$0] },
+            platform: search.platforms[game.platform].map { (game.platform, $0) },
+            art: [("cover", [coverFile.flatMap { URL(string: search.imageBase + $0.filename) }].compactMap { $0 }),
+                  ("hero", [hero.flatMap { URL(string: images.imageBase + $0.filename) }].compactMap { $0 })])
+    }
 
-        // Art first (CDN downloads, not counted against the API allowance). A failed image is skipped.
-        var art: [(kind: String, url: String, sha: String?)] = []
-        if let coverFile, let url = URL(string: search.imageBase + coverFile.filename) {
-            art.append(("cover", url.absoluteString, try? await cache(url)))
-        }
-        if let hero, let url = URL(string: images.imageBase + hero.filename) {
-            art.append(("hero", url.absoluteString, try? await cache(url)))
-        }
+    private func record(_ game: SteamGame) -> CatalogRecord {
+        CatalogRecord(source: "steam", sourceID: game.id, name: game.name, summary: game.summary, released: game.released,
+                      genres: game.genres, developers: game.developers, publishers: game.publishers, platform: nil,
+                      art: [("cover", [game.cover]), ("hero", [game.hero] + [game.header].compactMap { $0 })])
+    }
 
+    private func save(_ record: CatalogRecord, entryID: Int64, state: String, method: String) async throws {
+        // Art first (CDN downloads, not counted against any allowance). A kind with no working URL is skipped.
+        var art: [(kind: String, url: String, sha: String)] = []
+        for (kind, urls) in record.art {
+            for url in urls {
+                if let sha = try? await cache(url, source: record.source) { art.append((kind, url.absoluteString, sha)); break }
+            }
+        }
         let artRows = art
-        let released = Self.parseDate(game.releaseDate)
-        let platformName = search.platforms[game.platform]
-        let genres = (game.genres ?? []).compactMap { references.genres[$0] }
-        let developers = (game.developers ?? []).compactMap { references.developers[$0] }
-        let publishers = (game.publishers ?? []).compactMap { references.publishers[$0] }
+        let key = "\(record.source)_id"   // tgdb_id | steam_id, from the fixed source names above
 
         let catalogID: Int64 = try await catalog.write { db in
             try db.execute(sql: """
-                INSERT INTO game(name, summary, first_release, tgdb_id) VALUES (?, ?, ?, ?)
-                ON CONFLICT(tgdb_id) DO UPDATE SET name = excluded.name, summary = excluded.summary,
-                                                   first_release = excluded.first_release
-                """, arguments: [game.gameTitle, Self.clean(game.overview), released, game.id])
-            let id = try Int64.fetchOne(db, sql: "SELECT id FROM game WHERE tgdb_id = ?", arguments: [game.id])!
+                INSERT INTO game(name, summary, first_release, \(key)) VALUES (?, ?, ?, ?)
+                ON CONFLICT(\(key)) DO UPDATE SET name = excluded.name, summary = excluded.summary,
+                                                  first_release = excluded.first_release
+                """, arguments: [record.name, record.summary, record.released, record.sourceID])
+            let id = try Int64.fetchOne(db, sql: "SELECT id FROM game WHERE \(key) = ?", arguments: [record.sourceID])!
 
             try db.execute(sql: "DELETE FROM game_genre WHERE game_id = ?", arguments: [id])
-            for name in genres {
+            for name in record.genres {
                 try db.execute(sql: "INSERT OR IGNORE INTO genre(name) VALUES (?)", arguments: [name])
                 try db.execute(sql: """
                     INSERT OR IGNORE INTO game_genre(game_id, genre_id)
@@ -221,7 +279,7 @@ public actor MetadataSync {
                     """, arguments: [id, name])
             }
             try db.execute(sql: "DELETE FROM game_company WHERE game_id = ?", arguments: [id])
-            for (role, names) in [("developer", developers), ("publisher", publishers)] {
+            for (role, names) in [("developer", record.developers), ("publisher", record.publishers)] {
                 for name in names {
                     try db.execute(sql: "INSERT OR IGNORE INTO company(name) VALUES (?)", arguments: [name])
                     try db.execute(sql: """
@@ -230,15 +288,15 @@ public actor MetadataSync {
                         """, arguments: [id, role, name])
                 }
             }
-            if let platformName {
+            if let platform = record.platform {
                 try db.execute(sql: """
                     INSERT INTO platform(name, tgdb_id) VALUES (?, ?)
                     ON CONFLICT(tgdb_id) DO UPDATE SET name = excluded.name
-                    """, arguments: [platformName, game.platform])
+                    """, arguments: [platform.name, platform.id])
                 try db.execute(sql: """
                     INSERT OR REPLACE INTO game_platform(game_id, platform_id, release_date)
                     SELECT ?, id, ? FROM platform WHERE tgdb_id = ?
-                    """, arguments: [id, released, game.platform])
+                    """, arguments: [id, record.released, platform.id])
             }
             try db.execute(sql: "DELETE FROM art WHERE game_id = ? AND kind IN ('cover', 'hero')", arguments: [id])
             for item in artRows {
@@ -255,12 +313,11 @@ public actor MetadataSync {
                 INSERT OR REPLACE INTO match(entry_id, catalog_game_id, confidence, method, state)
                 VALUES (?, ?, 1.0, ?, ?)
                 """, arguments: [entryID, catalogID, method, state])
-            try db.execute(sql: "INSERT OR REPLACE INTO lookup(entry_id, source, tried_at, outcome) VALUES (?, 'tgdb', ?, 'matched')",
-                           arguments: [entryID, Int64(Date().timeIntervalSince1970)])
+            try db.execute(sql: "INSERT OR REPLACE INTO lookup(entry_id, source, tried_at, outcome) VALUES (?, ?, ?, 'matched')",
+                           arguments: [entryID, record.source, Int64(Date().timeIntervalSince1970)])
         }
     }
 
-    /// A miss: remembered so it is not looked up again, plus the close listings from the same search.
     private func recordMiss(_ entryID: Int64, title: String, search: TGDBSearch, preferred: Set<Int>) async throws {
         let close = TitleMatcher.suggestions(for: title, in: search.games, preferring: preferred)
         let rows = try close.map { item -> [any DatabaseValueConvertible & Sendable] in
@@ -298,8 +355,11 @@ public actor MetadataSync {
     }
 
     /// Downloads once into `art/<sha256>.<ext>`; returns the hash.
-    private func cache(_ url: URL) async throws -> String {
-        let data = try await service.download(url)
+    private func cache(_ url: URL, source: String) async throws -> String {
+        let data: Data
+        if source == "steam", let steam { data = try await steam.download(url) }
+        else if let service { data = try await service.download(url) }
+        else { throw TGDBError.noKey }
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let file = artDirectory.appendingPathComponent("\(sha).\(url.pathExtension.isEmpty ? "jpg" : url.pathExtension)")
         if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }

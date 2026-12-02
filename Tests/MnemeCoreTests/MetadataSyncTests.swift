@@ -83,7 +83,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         try addEntry(library, "Hades")
         let stub = StubService()
         stub.searches["Hades"] = hades()
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
 
         let report = try await sync.syncPending()
         #expect(report.matched == 1 && report.noMatch == 0)
@@ -105,7 +105,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         let (catalog, library, art) = try setUp()
         try addEntry(library, "Calculator")
         let stub = StubService()
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
 
         #expect(try await sync.syncPending().noMatch == 1)
         #expect(try await sync.syncPending() == SyncReport())          // nothing pending: no request
@@ -114,7 +114,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         try await sync.retryMisses()
         #expect(try await sync.syncPending().noMatch == 1)
         #expect(stub.searchCalls == ["Calculator", "Calculator"])
-        #expect(stub.referenceCalls == 1)                               // reference lists cached
+        #expect(stub.referenceCalls == 0)                               // fetched only to write a match
     }
 
     @Test func stopsWhenAllowanceIsNearlyGone() async throws {
@@ -124,7 +124,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         for title in ["A Game", "B Game", "C Game"] {
             stub.searches[title] = TGDBSearch(games: [], imageBase: "", boxart: [:], platforms: [:], remaining: 10)
         }
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
         let report = try await sync.syncPending()
         #expect(stub.searchCalls.count == 1)
         #expect(report.stoppedEarly != nil)
@@ -138,7 +138,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         let (catalog, library, art) = try setUp()
         try addEntry(library, "Hades")
         let stub = StubService(); stub.searches["Hades"] = hades()
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
         _ = try await sync.syncPending()
         let id = try entry(library, "Hades").id
 
@@ -166,7 +166,7 @@ final class StubService: TGDBService, @unchecked Sendable {
             games: [.init(id: 4000, gameTitle: "Hades", releaseDate: "2020-09-17", platform: 4971, overview: "Switch version", genres: [1])],
             imageBase: "https://cdn.test/b/", boxart: [:], platforms: [4971: "Nintendo Switch"], remaining: 800)
         stub.searches["Hades"] = search
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
 
         // Automatic matching refuses a console-only listing...
         #expect(try await sync.syncPending().noMatch == 1)
@@ -201,7 +201,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         stub.searches["Metro Exodus"] = TGDBSearch(
             games: [.init(id: 7, gameTitle: "Metro Exodus", platform: 1, overview: "Trains")],
             imageBase: "https://cdn.test/", boxart: [:], platforms: [1: "PC"], remaining: 800)
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
         #expect(try await sync.syncPending().matched == 1)
         #expect(stub.searchCalls == ["Metro Exodus Enhanced Edition", "Metro Exodus"])
     }
@@ -226,7 +226,7 @@ final class StubService: TGDBService, @unchecked Sendable {
             imageBase: "https://cdn.test/b/",
             boxart: [1: [.init(id: 9, type: "boxart", side: "front", filename: "boxart/front/1.jpg")]],
             platforms: [37: "Mac OS", 1: "PC"], remaining: 900)
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
 
         #expect(try await sync.syncPending().noMatch == 1)               // never auto-applied
         let id = try entry(library, "Civilization VI").id
@@ -244,7 +244,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         let (catalog, library, art) = try setUp()
         try addEntry(library, "Hades"); try addEntry(library, "Celeste")
         let stub = StubService(); stub.searches["Hades"] = hades()
-        let sync = MetadataSync(service: stub, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
         _ = try await sync.syncPending()
         let id = try entry(library, "Hades").id
 

@@ -35,12 +35,12 @@ Every entry has one file with a kind: `app`, `executable`, `rom` or `stream`.
 
 `MetadataSync` looks up entries that have no match and no recorded lookup.
 
-1. Search TheGamesDB by title.
-2. Take an exact match after normalising (case, accents, punctuation, a leading "The", roman numerals) on the entry's platforms: Mac OS and PC for apps and streamed games, the system's listings for a ROM.
-3. With no match and an edition suffix ("Enhanced Edition", "Remastered"), search once more for the base title.
-4. If that also fails, record the miss and keep up to five similar titles (letter-pair similarity of 0.6 or more) as suggestions, shown on the game page.
+1. Mac and streamed games: search the Steam store (`storesearch`, no key) and take a listing whose title matches exactly after normalising, or matches the title without its edition suffix. Its details come from `appdetails`, its art from the Steam CDN (`library_600x900.jpg`, `library_hero.jpg`, else the store header). Steam errors fall through to TheGamesDB. ROMs skip this step.
+2. Search TheGamesDB by title and take an exact match after normalising (case, accents, punctuation, a leading "The", roman numerals) on the entry's platforms: Mac OS and PC for apps and streamed games, the system's listings for a ROM.
+   With no match and an edition suffix ("Enhanced Edition", "Remastered"), search once more for the base title.
+3. If that also fails, record the miss and keep up to five similar titles (letter-pair similarity of 0.6 or more) as suggestions, shown on the game page.
 
-Lookups stop before the monthly allowance runs out. Match Games Again (⇧⌘R) clears recorded misses and retries them. Automatic matching never replaces a game picked by hand (`state = override`).
+Catalog games carry the id of their source (`game.tgdb_id` or `game.steam_id`). Without a TheGamesDB key only Steam is asked and misses are not recorded, so they are tried again on the next sync. Lookups stop before the TheGamesDB monthly allowance runs out. Match Games Again (⇧⌘R) clears recorded misses and retries them. Automatic matching never replaces a game picked by hand (`state = override`).
 
 ## Launching
 

@@ -149,7 +149,7 @@ import Testing
             games: [.init(id: 1, gameTitle: "Tetris", platform: 4, overview: "Game Boy"),
                     .init(id: 2, gameTitle: "Tetris", platform: 6, overview: "SNES")],
             imageBase: "https://cdn.test/", boxart: [:], platforms: [4: "Game Boy", 6: "SNES"], remaining: 900)
-        let sync = MetadataSync(service: stub, catalog: catalog, library: pool,
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: pool,
                                 artDirectory: temp.appendingPathComponent("art"), pause: .zero)
 
         let report = try await sync.syncPending()

@@ -137,27 +137,25 @@ final class LibraryModel {
         }
     }
 
-    /// Looks up games that have no catalog match yet. Without a key it does nothing and says why once.
+    /// Looks up games that have no catalog match yet: Steam for Mac and streamed games, then TheGamesDB.
+    /// Without a TheGamesDB key only Steam is asked, and ROMs wait for the key.
     func syncMetadata(retryMisses: Bool = false) async {
-        guard let pool, let catalog else { return }
+        guard let sync = makeSync() else { return }
         guard !syncing else { syncAgain = true; return }
-        guard let key = Keychain.tgdbKey() else {
-            syncStatus = "Add your TheGamesDB key in Settings to fetch covers and descriptions."
-            return
-        }
         syncing = true
         defer {
             syncing = false
             if syncAgain { syncAgain = false; Task { await syncMetadata() } }
         }
-        let sync = MetadataSync(service: TGDBClient(key: key), catalog: catalog, library: pool, artDirectory: MnemePaths.art)
         do {
             if retryMisses { try await sync.retryMisses() }
             let report = try await sync.syncPending { [weak self] done, total in
                 Task { @MainActor in self?.syncStatus = done < total ? "Fetching metadata \(done + 1) of \(total)…" : nil }
             }
             syncStatus = report.stoppedEarly
-            if report.matched + report.noMatch > 0 {
+                ?? (Keychain.tgdbKey() == nil ? "Add a TheGamesDB key in Settings for ROMs and games Steam doesn't list." : nil)
+            // Without a key, misses are not recorded and come back each launch; only news is worth a toast.
+            if report.matched > 0 || (Keychain.tgdbKey() != nil && report.noMatch > 0) {
                 flash("Matched \(report.matched), \(report.noMatch) not found"
                     + (report.remainingAllowance.map { " · \($0) lookups left this month" } ?? ""))
             }
@@ -171,8 +169,8 @@ final class LibraryModel {
 
     private func makeSync() -> MetadataSync? {
         guard let pool, let catalog else { return nil }
-        guard let key = Keychain.tgdbKey() else { failure = TGDBError.noKey.localizedDescription; return nil }
-        return MetadataSync(service: TGDBClient(key: key), catalog: catalog, library: pool, artDirectory: MnemePaths.art)
+        return MetadataSync(service: Keychain.tgdbKey().map { TGDBClient(key: $0) }, steam: SteamClient(),
+                            catalog: catalog, library: pool, artDirectory: MnemePaths.art)
     }
 
     private func flash(_ text: String, for duration: Duration = .seconds(3)) {

@@ -50,7 +50,11 @@ struct ContentView: View {
         case .recent: list = list.filter { $0.lastPlayed != nil }   // the grid sorts by last played
         default: break
         }
-        if !search.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(search) } }
+        if !search.isEmpty {
+            // "stalker" finds "S.T.A.L.K.E.R. 2": compare titles the way matching does, punctuation and case aside.
+            let wanted = TitleMatcher.normalize(search)
+            list = list.filter { $0.title.localizedCaseInsensitiveContains(search) || TitleMatcher.normalize($0.title).contains(wanted) }
+        }
         return list
     }
 

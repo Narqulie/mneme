@@ -206,6 +206,9 @@ extension GamePlatform {
         return named(key)?.name ?? key
     }
 
+    /// Mac apps and games streamed from a PC: the ones Steam may know.
+    public static func isDesktop(_ key: String?) -> Bool { key == nil || key!.hasPrefix("stream:") }
+
     /// TheGamesDB platforms a game with this key may match. Mac apps and streamed PC games
     /// match Mac OS and PC listings; a ROM matches its system's listings.
     public static func catalogPlatforms(_ key: String?) -> Set<Int> {

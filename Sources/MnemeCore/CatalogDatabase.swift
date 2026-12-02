@@ -117,6 +117,10 @@ public enum CatalogDatabase {
                 table.primaryKey(["source", "kind", "id"])
             }
         }
+        schema.registerMigration("v3-steam") { db in
+            try db.alter(table: "game") { $0.add(column: "steam_id", .integer) }
+            try db.create(index: "game_steam", on: "game", columns: ["steam_id"], unique: true)
+        }
         return schema
     }
 }
