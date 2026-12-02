@@ -1,8 +1,8 @@
 import MnemeCore
 import SwiftUI
 
-/// "Wrong game?": search TheGamesDB by hand and pick the right listing, on any platform.
-/// Each search is one request against the monthly allowance, so it runs on Return, not per keystroke.
+/// Change Game…: search by hand and pick the right listing. Mac and streamed games search Steam and
+/// TheGamesDB, ROMs TheGamesDB only. A TheGamesDB search uses the monthly allowance, so it runs on Return.
 struct MatchPicker: View {
     let game: GameItem
     let model: LibraryModel
@@ -23,7 +23,7 @@ struct MatchPicker: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                TextField("Search TheGamesDB", text: $query)
+                TextField("Game title", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { Task { await search() } }
                 Button("Search") { Task { await search() } }
@@ -40,7 +40,9 @@ struct MatchPicker: View {
                     ContentUnavailableView.search(text: query)
                 } else if !searched {
                     ContentUnavailableView("Press Return to search", systemImage: "magnifyingglass",
-                                           description: Text("Uses one of your monthly TheGamesDB lookups."))
+                                           description: Text(GamePlatform.isDesktop(game.platform)
+                                               ? "Searches Steam and, with a key, TheGamesDB."
+                                               : "Uses one of your monthly TheGamesDB lookups."))
                 } else {
                     List(results) { candidate in
                         Button { Task { await pick(candidate) } } label: { CandidateRow(candidate: candidate) }
@@ -81,10 +83,10 @@ private struct CandidateRow: View {
             .frame(width: 54, height: 72)
             .clipShape(.rect(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 3) {
-                Text(candidate.game.gameTitle).font(.headline)
+                Text(candidate.title).font(.headline)
                 Text([candidate.platform, candidate.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
-                if let overview = candidate.game.overview, !overview.isEmpty {
+                if let overview = candidate.overview, !overview.isEmpty {
                     Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }

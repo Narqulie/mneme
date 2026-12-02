@@ -285,11 +285,11 @@ final class LibraryModel {
     func choose(_ candidate: MatchCandidate, for item: GameItem) async {
         let id = item.entryID
         guard let sync = makeSync() else { return }
-        syncStatus = "Applying \(candidate.game.gameTitle)…"
+        syncStatus = "Applying \(candidate.title)…"
         defer { syncStatus = nil }
         do {
             try await sync.choose(candidate, for: id)
-            flash("Matched to \(candidate.game.gameTitle)")
+            flash("Matched to \(candidate.title)")
         } catch { failure = error.localizedDescription }
     }
 

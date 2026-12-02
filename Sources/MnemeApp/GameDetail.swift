@@ -148,7 +148,7 @@ struct GameDetail: View {
                         .frame(width: 42, height: 56)
                         .clipShape(.rect(cornerRadius: 6))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(candidate.game.gameTitle).font(.headline)
+                            Text(candidate.title).font(.headline)
                             Text([candidate.platform, candidate.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }

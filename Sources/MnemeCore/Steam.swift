@@ -1,10 +1,11 @@
 import Foundation
 
 /// One hit from Steam's store search.
-public struct SteamHit: Sendable, Equatable {
+public struct SteamHit: Sendable, Equatable, Codable {
     public let id: Int
     public let name: String
-    public init(id: Int, name: String) { self.id = id; self.name = name }
+    public let image: URL?        // the small capsule image the search returns
+    public init(id: Int, name: String, image: URL? = nil) { self.id = id; self.name = name; self.image = image }
 }
 
 /// A Steam store listing, as much of it as Mneme keeps.
@@ -46,10 +47,13 @@ extension SteamService {
     /// suffix ("Pathfinder: Wrath of the Righteous - Enhanced Edition"). The name in the details must match too,
     /// so a DLC or a reused id is never taken. Anything less is not a match.
     func exactMatch(for title: String) async throws -> SteamGame? {
+        try await exactMatch(for: title, in: try await search(title))
+    }
+
+    func exactMatch(for title: String, in hits: [SteamHit]) async throws -> SteamGame? {
         let full = TitleMatcher.normalize(title)
         let base = TitleMatcher.baseTitle(title).map(TitleMatcher.normalize)
         let wanted = Set([full, base].compactMap { $0 })
-        let hits = try await search(title)
         let ordered = hits.filter { TitleMatcher.normalize($0.name) == full }
             + hits.filter { base != nil && TitleMatcher.normalize($0.name) == base }
         for hit in ordered {
@@ -72,7 +76,7 @@ public struct SteamClient: SteamService {
             // Packages and bundles share the id space with apps; only apps can be looked up.
             guard (item["type"] as? String ?? "app") == "app",
                   let id = item["id"] as? Int, let name = item["name"] as? String else { return nil }
-            return SteamHit(id: id, name: name)
+            return SteamHit(id: id, name: name, image: (item["tiny_image"] as? String).flatMap(URL.init(string:)))
         }
     }
 

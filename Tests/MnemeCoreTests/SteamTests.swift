@@ -113,6 +113,24 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(offline.stoppedEarly == "Offline. Matching goes on next time." && offline.failed == 0)
     }
 
+    @Test func closeSteamTitlesBecomePossibleMatches_andPickingOneUsesSteam() async throws {
+        let (catalog, library, art) = try base.setUp()
+        try base.addEntry(library, "Blade Sorcery")
+        let steam = StubSteam()
+        steam.hits["Blade Sorcery"] = [SteamHit(id: 629730, name: "Blade & Sorcery"), SteamHit(id: 5, name: "Farming Simulator")]
+        steam.games[629730] = SteamGame(id: 629730, name: "Blade & Sorcery", summary: "VR melee.")
+        let sync = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        #expect(try await sync.syncPending().noMatch == 1)
+
+        let id = try #require(try entries(library).first).id
+        let possible = try MetadataSync.suggestions(for: id, in: library)
+        #expect(possible.map(\.id) == ["steam:629730"] && possible[0].platform == "Steam")
+        try await sync.choose(possible[0], for: id)
+        let entry = try #require(try entries(library).first)
+        #expect(entry.summary == "VR melee." && entry.matchState == "override")
+        #expect(try MetadataSync.suggestions(for: id, in: library).isEmpty)
+    }
+
     @Test func steamDatesAndDescriptionsAreReadable() {
         #expect(SteamClient.parseDate("Jun 23, 2026") == 1_782_172_800)
         #expect(SteamClient.parseDate("23 Jun, 2026") == 1_782_172_800)

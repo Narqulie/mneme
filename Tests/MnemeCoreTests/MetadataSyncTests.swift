@@ -235,7 +235,7 @@ final class StubService: TGDBService, @unchecked Sendable {
         #expect(try await sync.syncPending().noMatch == 1)               // never auto-applied
         let id = try entry(library, "Civilization VI").id
         let suggestions = try MetadataSync.suggestions(for: id, in: library)
-        #expect(suggestions.map(\.game.id) == [1, 2])                     // unrelated title left out
+        #expect(suggestions.map(\.id) == ["tgdb:1", "tgdb:2"])                     // unrelated title left out
         #expect(suggestions[0].platform == "Mac OS" && suggestions[0].coverURL?.lastPathComponent == "1.jpg")
 
         try await sync.choose(suggestions[0], for: id)

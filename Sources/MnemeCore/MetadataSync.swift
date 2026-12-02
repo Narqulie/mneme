@@ -13,18 +13,49 @@ public struct SyncReport: Sendable, Equatable {
     public var waitingForKey = 0
 }
 
-/// One possible catalog game for an entry, with what the picker needs to show it.
+/// One possible catalog game for an entry, from Steam or TheGamesDB, with what a list row needs to show it.
 public struct MatchCandidate: Identifiable, Sendable {
-    public let game: TGDBGame
-    let search: TGDBSearch
+    public enum Listing: Sendable {
+        case tgdb(TGDBGame, TGDBSearch)
+        case steam(SteamHit)
+    }
+    let listing: Listing
     /// Title similarity for a stored suggestion (see `TitleMatcher.similarity`); nil for search results.
     public var score: Double?
-    public var id: Int { game.id }
-    public var platform: String { search.platforms[game.platform] ?? "Unknown platform" }
-    public var year: Int? { game.releaseDate.flatMap { Int($0.prefix(4)) }.flatMap { $0 > 0 ? $0 : nil } }
+
+    public var id: String {
+        switch listing {
+        case .tgdb(let game, _): "tgdb:\(game.id)"
+        case .steam(let hit): "steam:\(hit.id)"
+        }
+    }
+    public var title: String {
+        switch listing {
+        case .tgdb(let game, _): game.gameTitle
+        case .steam(let hit): hit.name
+        }
+    }
+    public var platform: String {
+        switch listing {
+        case .tgdb(let game, let search): search.platforms[game.platform] ?? "Unknown platform"
+        case .steam: "Steam"
+        }
+    }
+    public var year: Int? {
+        guard case .tgdb(let game, _) = listing else { return nil }
+        return game.releaseDate.flatMap { Int($0.prefix(4)) }.flatMap { $0 > 0 ? $0 : nil }
+    }
+    public var overview: String? {
+        guard case .tgdb(let game, _) = listing else { return nil }
+        return game.overview
+    }
     public var coverURL: URL? {
-        let art = search.boxart[game.id] ?? []
-        return (art.first { $0.side == "front" } ?? art.first).flatMap { URL(string: search.imageBase + $0.filename) }
+        switch listing {
+        case .tgdb(let game, let search):
+            let art = search.boxart[game.id] ?? []
+            return (art.first { $0.side == "front" } ?? art.first).flatMap { URL(string: search.imageBase + $0.filename) }
+        case .steam(let hit): return hit.image
+        }
     }
 }
 
@@ -69,25 +100,44 @@ public actor MetadataSync {
     private var steamPaused = false
     private var tgdbPaused = false
 
-    /// Every listing TheGamesDB has for `query`, on any platform. Exact title matches on Mac OS or PC
-    /// come first. This is for a person to choose from; nothing here is applied automatically.
+    /// Listings for a person to choose from, never applied automatically: Steam (Mac and streamed games)
+    /// and TheGamesDB (any platform, if there is a key). Exact titles come first, then the entry's own platforms.
     public func candidates(for query: String, platform: String? = nil) async throws -> [MatchCandidate] {
-        guard let service else { throw TGDBError.noKey }
-        let search = try await service.games(named: query, platforms: nil)
+        var out: [MatchCandidate] = []
+        if GamePlatform.isDesktop(platform), let steam {
+            out += try await steam.search(query).map { MatchCandidate(listing: .steam($0)) }
+        }
+        if let service {
+            let search = try await service.games(named: query, platforms: nil)
+            out += search.games.map { MatchCandidate(listing: .tgdb($0, search)) }
+        } else if out.isEmpty {
+            throw TGDBError.noKey
+        }
         let wanted = TitleMatcher.normalize(query)
         let preferred = GamePlatform.catalogPlatforms(platform)
-        func rank(_ game: TGDBGame) -> Int {
-            (TitleMatcher.normalize(game.gameTitle) == wanted ? 2 : 0) + (preferred.contains(game.platform) ? 1 : 0)
+        func rank(_ candidate: MatchCandidate) -> Int {
+            let own: Bool
+            switch candidate.listing {
+            case .steam: own = true
+            case .tgdb(let game, _): own = preferred.contains(game.platform)
+            }
+            return (TitleMatcher.normalize(candidate.title) == wanted ? 2 : 0) + (own ? 1 : 0)
         }
-        return search.games.map { MatchCandidate(game: $0, search: search, score: nil) }
-            .sorted { rank($0.game) > rank($1.game) }
+        return out.enumerated().sorted { (rank($0.element), -$0.offset) > (rank($1.element), -$1.offset) }.map(\.element)
     }
 
     /// Manual choice: stored as state `override`, replaces the old match and clears the old game's local edits.
     public func choose(_ candidate: MatchCandidate, for entryID: Int64) async throws {
         try prepare()
-        try await save(try await record(candidate.game, search: candidate.search), entryID: entryID,
-                       state: "override", method: "manual")
+        let record: CatalogRecord
+        switch candidate.listing {
+        case .tgdb(let game, let search):
+            record = try await self.record(game, search: search)
+        case .steam(let hit):
+            guard let steam, let game = try await steam.details(appID: hit.id) else { throw SteamError.badResponse }
+            record = self.record(game)
+        }
+        try await save(record, entryID: entryID, state: "override", method: "manual")
     }
 
     /// Runs the automatic match again for one entry that already exists in the library.
@@ -111,8 +161,8 @@ public actor MetadataSync {
     private enum Found {
         case steam(SteamGame)
         case tgdb(TGDBGame, TGDBSearch)
-        case miss(TGDBSearch)    // the TheGamesDB search, kept for suggestions
-        case steamMiss           // Steam had nothing and there is no TheGamesDB key
+        case miss(TGDBSearch, steam: [SteamHit])   // both searches, kept for Possible Matches
+        case steamMiss([SteamHit])                 // Steam had nothing exact and there is no TheGamesDB key
         case deferred            // a source that should be asked refused this run; the entry stays pending
     }
 
@@ -122,20 +172,22 @@ public actor MetadataSync {
     /// Network errors are thrown; refusals pause that source for the rest of the run.
     private func find(_ title: String, platform: String?) async throws -> Found {
         let desktop = GamePlatform.isDesktop(platform)
+        var steamHits: [SteamHit] = []
         if desktop, let steam {
             if steamPaused { return .deferred }
             do {
-                if let game = try await steam.exactMatch(for: title) { return .steam(game) }
+                steamHits = try await steam.search(title)
+                if let game = try await steam.exactMatch(for: title, in: steamHits) { return .steam(game) }
             } catch SteamError.http(429) {
                 steamPaused = true
                 return .deferred
             }
         }
-        guard service != nil else { return desktop && steam != nil ? .steamMiss : .deferred }
+        guard service != nil else { return desktop && steam != nil ? .steamMiss(steamHits) : .deferred }
         if tgdbPaused { return .deferred }
         do {
             let (search, game) = try await lookUp(title, platforms: GamePlatform.catalogPlatforms(platform), filter: !desktop)
-            return game.map { .tgdb($0, search) } ?? .miss(search)
+            return game.map { .tgdb($0, search) } ?? .miss(search, steam: steamHits)
         } catch TGDBError.quotaExhausted {
             tgdbPaused = true
             return .deferred
@@ -151,15 +203,13 @@ public actor MetadataSync {
         case .tgdb(let game, let search):
             try await save(try await record(game, search: search), entryID: entryID, state: "auto", method: "title")
             return .matched(game.gameTitle)
-        case .miss(let search):
-            try await recordMiss(entryID, title: title, search: search, preferred: GamePlatform.catalogPlatforms(platform))
+        case .miss(let search, let steamHits):
+            try await recordMiss(entryID, title: title, source: "tgdb", search: search, steamHits: steamHits,
+                                 preferred: GamePlatform.catalogPlatforms(platform))
             return .missed
-        case .steamMiss:
+        case .steamMiss(let steamHits):
             // Asked again once a TheGamesDB key is saved (forgetSteamOnlyMisses), not on every launch.
-            try await library.write { db in
-                try db.execute(sql: "INSERT OR REPLACE INTO lookup(entry_id, source, tried_at, outcome) VALUES (?, 'steam', ?, 'no_match')",
-                               arguments: [entryID, Int64(Date().timeIntervalSince1970)])
-            }
+            try await recordMiss(entryID, title: title, source: "steam", search: nil, steamHits: steamHits, preferred: [])
             return .missed
         case .deferred:
             return .deferred
@@ -213,7 +263,7 @@ public actor MetadataSync {
             do {
                 let found = try await find(entry.title, platform: entry.platform)
                 switch found {
-                case .tgdb(_, let search), .miss(let search):
+                case .tgdb(_, let search), .miss(let search, _):
                     report.remainingAllowance = search.remaining ?? report.remainingAllowance
                 default: break
                 }
@@ -376,39 +426,55 @@ public actor MetadataSync {
         }
     }
 
-    private func recordMiss(_ entryID: Int64, title: String, search: TGDBSearch, preferred: Set<Int>) async throws {
-        let close = TitleMatcher.suggestions(for: title, in: search.games, preferring: preferred)
-        let rows = try close.map { item -> [any DatabaseValueConvertible & Sendable] in
-            let cover = (search.boxart[item.game.id] ?? []).first { $0.side == "front" } ?? search.boxart[item.game.id]?.first
-            let json = String(decoding: try JSONEncoder().encode(item.game), as: UTF8.self)
-            return [item.score, json, search.platforms[item.game.platform], search.imageBase, cover?.filename]
+    /// A miss: remembered so it is not looked up again, plus the close titles both searches returned
+    /// (Possible Matches). `source` names who was asked last, so a Steam-only miss can be retried with a key.
+    private func recordMiss(_ entryID: Int64, title: String, source: String, search: TGDBSearch?, steamHits: [SteamHit],
+                            preferred: Set<Int>) async throws {
+        var close: [(score: Double, steam: Bool, row: [any DatabaseValueConvertible & Sendable])] = []
+        if let search {
+            for item in TitleMatcher.suggestions(for: title, in: search.games, preferring: preferred) {
+                let cover = (search.boxart[item.game.id] ?? []).first { $0.side == "front" } ?? search.boxart[item.game.id]?.first
+                let json = String(decoding: try JSONEncoder().encode(item.game), as: UTF8.self)
+                close.append((item.score, false, ["tgdb", item.score, json, search.platforms[item.game.platform],
+                                                  search.imageBase, cover?.filename]))
+            }
         }
+        for hit in steamHits {
+            let score = TitleMatcher.similarity(title, hit.name)
+            guard score >= 0.6 else { continue }
+            let json = String(decoding: try JSONEncoder().encode(hit), as: UTF8.self)
+            close.append((score, true, ["steam", score, json, "Steam", "", hit.image?.absoluteString]))
+        }
+        let rows = close.sorted { ($0.score, $0.steam ? 1 : 0) > ($1.score, $1.steam ? 1 : 0) }.prefix(5).map(\.row)
         try await library.write { db in
-            try db.execute(sql: "INSERT OR REPLACE INTO lookup(entry_id, source, tried_at, outcome) VALUES (?, 'tgdb', ?, 'no_match')",
-                           arguments: [entryID, Int64(Date().timeIntervalSince1970)])
+            try db.execute(sql: "INSERT OR REPLACE INTO lookup(entry_id, source, tried_at, outcome) VALUES (?, ?, ?, 'no_match')",
+                           arguments: [entryID, source, Int64(Date().timeIntervalSince1970)])
             try db.execute(sql: "DELETE FROM suggestion WHERE entry_id = ?", arguments: [entryID])
             for (rank, row) in rows.enumerated() {
                 try db.execute(sql: """
-                    INSERT INTO suggestion(entry_id, rank, score, game_json, platform_name, image_base, cover_file)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO suggestion(entry_id, rank, source, score, game_json, platform_name, image_base, cover_file)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """, arguments: StatementArguments([entryID, rank] + row))
             }
         }
     }
 
-    /// Stored suggestions for an entry, best first. Picking one with `choose` costs one image lookup.
+    /// Stored suggestions for an entry, best first. Picking one with `choose` costs one lookup.
     public static func suggestions(for entryID: Int64, in library: DatabasePool) throws -> [MatchCandidate] {
         try library.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM suggestion WHERE entry_id = ? ORDER BY rank", arguments: [entryID])
         }.compactMap { row in
-            guard let game = try? JSONDecoder().decode(TGDBGame.self, from: Data((row["game_json"] as String).utf8))
-            else { return nil }
+            let json = Data((row["game_json"] as String).utf8)
+            if row["source"] as String == "steam" {
+                return (try? JSONDecoder().decode(SteamHit.self, from: json)).map { MatchCandidate(listing: .steam($0), score: row["score"]) }
+            }
+            guard let game = try? JSONDecoder().decode(TGDBGame.self, from: json) else { return nil }
             let cover: String? = row["cover_file"]
             let search = TGDBSearch(
                 games: [game], imageBase: row["image_base"],
                 boxart: cover.map { [game.id: [TGDBImage(id: 0, type: "boxart", side: "front", filename: $0)]] } ?? [:],
                 platforms: (row["platform_name"] as String?).map { [game.platform: $0] } ?? [:])
-            return MatchCandidate(game: game, search: search, score: row["score"])
+            return MatchCandidate(listing: .tgdb(game, search), score: row["score"])
         }
     }
 

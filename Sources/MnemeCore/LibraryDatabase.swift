@@ -144,6 +144,10 @@ public enum LibraryDatabase {
             try db.execute(sql: "DELETE FROM entry WHERE id IN (\(leftovers))")
             try db.execute(sql: "DELETE FROM entry_file WHERE path LIKE 'moonlight://%?%'")
         }
+        schema.registerMigration("v7-suggestion-source") { db in
+            // Possible Matches can come from Steam too; the listing JSON is read by source.
+            try db.alter(table: "suggestion") { $0.add(column: "source", .text).notNull().defaults(to: "tgdb") }
+        }
         return schema
     }
 }
