@@ -27,13 +27,15 @@ Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID 
 - **Couch mode.** View > Couch Mode (⇧⌘F), or the Menu button on a controller, fills the screen with big art and one row of covers. Use a controller or the keyboard: left and right pick a game, up and down or the shoulder buttons switch shelves, A or Return plays, Y or Space adds a favourite, B or Esc leaves.
 - **Moved games and watched folders.** A game moved or renamed on the same disk is found again, with its favourites, edits and play time. One that is gone shows Missing. Folders you watch (Settings) add their new games when Mneme starts or comes to the front.
 - **Box art and details.** Mac and streamed games are looked up on the Steam store first, then on [TheGamesDB](https://thegamesdb.net). ROMs use TheGamesDB only. Mneme applies a match only when the title matches exactly on the right platform (Mac or PC for Mac and streamed games, the console for a ROM). When there is none, the game page lists Possible Matches and you can apply one with a click. Change Game… searches by hand, Remove Match clears a wrong one, and Edit Details (⌘I) changes any field locally without touching the catalog.
-- **Finding things.** Favourites, Recently Played, Needs a Look (games with no match), one list per platform, a genre filter, sorting and a cover size slider.
+- **Finding things.** Favourites, Recently Played, Continue Playing, your collections, Needs a Look (games with no match), one list per platform, a genre filter, sorting and a cover size slider.
 
 | Game page | ROM settings |
 | --- | --- |
 | ![Game page](docs/images/game.png) | ![ROM settings](docs/images/rom.png) |
-| **Close matches** | **Edit details** |
-| ![Close matches](docs/images/suggestions.png) | ![Edit details](docs/images/edit.png) |
+| **Possible matches** | **Edit details** |
+| ![Possible matches](docs/images/suggestions.png) | ![Edit details](docs/images/edit.png) |
+
+![Couch mode](docs/images/couch.jpg)
 
 ## Keyboard
 
@@ -45,6 +47,7 @@ Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID 
 | ⌘I | Edit details |
 | ⌘⌫ | Remove from library (the file stays) |
 | ⇧⌘R | Match games again |
+| ⇧⌘F | Couch mode |
 
 ## TheGamesDB key
 
