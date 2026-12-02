@@ -166,3 +166,37 @@ import Testing
         #expect(matched.first { $0.id == iso.id }?.summary == "Game Boy")
     }
 }
+
+@Suite struct HostTests {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-hosts-\(UUID().uuidString)")
+
+    @Test func hostsMergeBothClients_andTheWakePacketIsStandard() async throws {
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let mac: [UInt8] = [0x04, 0x9F, 0xA4, 0x04, 0x9A, 0x00]
+        let plist: [String: Any] = ["hosts.size": 1, "hosts.1.uuid": "ABCD", "hosts.1.hostname": "DESKTOP-1",
+                                    "hosts.1.localaddress": "127.0.0.1", "hosts.1.manualaddress": "100.64.0.9",
+                                    "hosts.1.mac": Data(mac)]
+        let prefs = temp.appendingPathComponent("moonlight.plist")
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: prefs)
+        let store = temp.appendingPathComponent("Moonlight_macOS.sqlite")
+        try await DatabaseQueue(path: store.path).write { db in
+            try db.execute(sql: """
+                CREATE TABLE ZHOST (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZNAME TEXT, ZCUSTOMNAME TEXT, ZLOCALADDRESS TEXT, ZMAC TEXT);
+                INSERT INTO ZHOST VALUES (1, 'abcd', 'DESKTOP-1', 'GamingPC', '127.0.0.1', '');
+                """)
+        }
+        let sources = Moonlight.Sources(qtPreferences: prefs, qtBoxart: temp, enhancedStore: store, enhancedBoxart: temp)
+        let hosts = Moonlight.hosts(from: sources)
+        #expect(hosts.count == 1)
+        #expect(hosts[0].name == "GamingPC" && hosts[0].platform == "stream:GamingPC")
+        #expect(hosts[0].addresses == ["127.0.0.1", "100.64.0.9"] && hosts[0].mac == mac)   // MAC from moonlight-qt
+        #expect(Moonlight.parseMAC(DatabaseValue(value: "04:9f:a4:04:9a:00")!) == mac)
+
+        let packet = HostPower.magicPacket(mac)
+        #expect(packet.count == 102 && packet.prefix(6).allSatisfy { $0 == 0xFF } && Array(packet[96...]) == mac)
+        let nobody = StreamHost(uuid: "X", name: "X", addresses: ["127.0.0.1"], mac: nil)
+        let online = await HostPower.isOnline(nobody, timeout: 1)
+        #expect(online == false)
+        #expect(throws: HostPower.WakeError.noMAC("X")) { try HostPower.wake(nobody) }
+    }
+}

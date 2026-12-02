@@ -71,6 +71,26 @@ struct ContentView: View {
             .tag(item)
     }
 
+    /// A streaming host: green when it answered the last check, with Wake in its menu.
+    private func hostRow(_ host: StreamHost, count: Int) -> some View {
+        let online = model.hostOnline[host.platform]
+        return Label {
+            Text(host.name)
+        } icon: {
+            Image(systemName: "play.tv")
+                .foregroundStyle(online == true ? Color.green : Color.secondary)
+        }
+        .badge(count)
+        .help(online == true ? "\(host.name) is up" : online == false ? "\(host.name) is asleep or off" : "Checking \(host.name)…")
+        .accessibilityValue(online == true ? "online" : "offline")
+        .contextMenu {
+            Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
+                .disabled(host.mac == nil || online == true)
+            Button("Check Again", systemImage: "arrow.clockwise") { Task { await model.refreshHosts() } }
+        }
+        .tag(SidebarItem.platform(host.platform))
+    }
+
     private func title(_ item: SidebarItem) -> String {
         if case .collection(let id) = item { return model.collections.first { $0.id == id }?.name ?? "Collection" }
         return item.title
@@ -108,7 +128,11 @@ struct ContentView: View {
                 if platforms.count > 1 {
                     Section("Platforms") {
                         ForEach(platforms, id: \.self) { key in
-                            row(.platform(key), count: model.items.filter { $0.placed && $0.platform == key }.count)
+                            if let host = model.host(for: key) {
+                                hostRow(host, count: model.items.filter { $0.placed && $0.platform == key }.count)
+                            } else {
+                                row(.platform(key), count: model.items.filter { $0.placed && $0.platform == key }.count)
+                            }
                         }
                     }
                 }
@@ -198,6 +222,12 @@ struct ContentView: View {
         .animation(.smooth, value: model.notice)
         .task {
             Task { await model.importStreams(); await model.syncMetadata() }
+            Task {
+                while !Task.isCancelled {   // host status: now, then once a minute
+                    await model.refreshHosts()
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
             await model.observe()
         }
         .overlay(alignment: .bottomLeading) {

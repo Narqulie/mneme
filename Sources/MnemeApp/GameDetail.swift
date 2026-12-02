@@ -185,6 +185,19 @@ struct GameDetail: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(game.kind == "stream" ? "Streaming" : "Location").font(.title2.bold())
             VStack(alignment: .leading, spacing: 14) {
+                if game.kind == "stream", let host = model.host(for: game.platform) {
+                    let online = model.hostOnline[host.platform]
+                    HStack {
+                        Label(online == true ? "\(host.name) is up" : online == false ? "\(host.name) is asleep or off" : "Checking \(host.name)…",
+                              systemImage: "power")
+                            .foregroundStyle(online == true ? Color.green : Color.secondary)
+                        Spacer()
+                        if online == false, host.mac != nil {
+                            Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
+                        }
+                    }
+                    Divider()
+                }
                 if game.kind == "stream" {
                     if model.installed.moonlightEnhanced != nil {
                         Label("Streams from \(game.platformName) with Moonlight Enhanced", systemImage: "play.tv")

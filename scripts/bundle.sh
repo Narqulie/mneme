@@ -30,6 +30,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Mneme checks whether your streaming PC is on and can wake it.</string>
 </dict></plist>
 PLIST
 if [ -n "${SIGN_ID:-}" ]; then

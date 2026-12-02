@@ -76,6 +76,9 @@ final class LibraryModel {
     /// Emulator picked per platform key; platforms without a pick use the first installed one.
     private(set) var emulators: [String: Emulator] = [:]
     private(set) var collections: [GameCollection] = []
+    /// Sunshine hosts the Moonlight clients know, and whether each answered the last check (by platform key).
+    private(set) var hosts: [StreamHost] = []
+    private(set) var hostOnline: [String: Bool] = [:]
     /// A name being asked for: a new collection (with the game that asked, if any) or a rename.
     var naming: CollectionNaming?
     let installed = Installed.system
@@ -142,6 +145,33 @@ final class LibraryModel {
         }
     }
 
+    /// Re-reads the hosts from Moonlight and asks each whether it is up.
+    func refreshHosts() async {
+        let found = await Task.detached { Moonlight.hosts() }.value
+        hosts = found
+        await withTaskGroup(of: (String, Bool).self) { group in
+            for host in found { group.addTask { (host.platform, await HostPower.isOnline(host)) } }
+            for await (key, online) in group { hostOnline[key] = online }
+        }
+    }
+
+    func host(for platform: String?) -> StreamHost? { hosts.first { $0.platform == platform } }
+
+    func wake(_ host: StreamHost) {
+        do {
+            try HostPower.wake(host)
+            flash("Waking \(host.name)…")
+            Task {
+                for _ in 0..<12 {   // a PC takes a while to boot; look for it for about a minute
+                    try? await Task.sleep(for: .seconds(5))
+                    if await HostPower.isOnline(host) { hostOnline[host.platform] = true; flash("\(host.name) is up"); return }
+                }
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
     /// Looks up games that have no catalog match yet: Steam for Mac and streamed games, then TheGamesDB.
     /// Without a TheGamesDB key only Steam is asked, and ROMs wait for the key.
     /// `newKey`: a TheGamesDB key was just saved, so games only Steam was asked about get asked again.
@@ -196,6 +226,11 @@ final class LibraryModel {
 
     func play(_ item: GameItem) async {
         do {
+            // A sleeping host is woken first; Moonlight connects once it is up.
+            if item.kind == "stream", hostOnline[item.platform ?? ""] == false, let host = host(for: item.platform),
+               host.mac != nil {
+                try? HostPower.wake(host)
+            }
             let plan = try LaunchPlan.make(kind: item.kind, path: item.path, platform: item.platform,
                                            chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
             try await Launcher.run(plan)
