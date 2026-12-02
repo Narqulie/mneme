@@ -140,7 +140,9 @@ public enum LibraryStore {
                                      arguments: [address.path]) == true { continue }
                 if let id = try Int64.fetchOne(db, sql: "SELECT entry_id FROM entry_file WHERE path = ?",
                                                arguments: [address.path]) {
-                    try db.execute(sql: "UPDATE entry SET local_cover = ? WHERE id = ?", arguments: [game.boxart?.path, id])
+                    // Keeps the cover and the host's current name (a rename in Moonlight moves the games).
+                    try db.execute(sql: "UPDATE entry SET local_cover = ?, platform = ? WHERE id = ?",
+                                   arguments: [game.boxart?.path, address.platform, id])
                     result.skipped += 1
                     continue
                 }

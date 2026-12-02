@@ -29,7 +29,7 @@ Every entry has one file with a kind: `app`, `executable`, `rom` or `stream`.
 
 - `platform` is nil for Mac apps and executables, a key from `GamePlatform.all` for ROMs, and `stream:<host>` for streamed games.
 - A ROM's platform comes from its extension, or for shared types (disc images, archives, `.md`, `.wad`) from the nearest folder named after a system. A ROM with no known system is added without one and stays unmatched until you choose a system.
-- Mneme reads streamed games from Moonlight's preferences (`com.moonlight-stream.Moonlight.plist`), which Moonlight fills when it talks to a Sunshine host. The stored path is `moonlight://<host uuid>/<app name>?host=<host name>`. Removing a streamed game records its path in `dismissed` so the next import skips it.
+- Mneme reads streamed games from the Moonlight clients, which fill their lists when they talk to a Sunshine host: Moonlight Enhanced's Core Data store (`~/Library/Application Support/Moonlight/Moonlight_macOS.sqlite`, tables `ZHOST` and `ZAPP`, read-only) and moonlight-qt's preferences (`com.moonlight-stream.Moonlight.plist`). A game both know is taken once, from Moonlight Enhanced. The stored path is `moonlight://<host uuid>/<app name>`; the host name lives only in `platform`, so a host rename updates it on the next import. Removing a streamed game records its path in `dismissed` so the next import skips it.
 
 ## Matching
 
@@ -48,7 +48,7 @@ Lookups stop before the monthly allowance runs out. Match Games Again (⇧⌘R) 
 
 - Mac app or executable: open it.
 - ROM: the emulator chosen for its system if still installed, else the first installed one in `GamePlatform.emulators` (standalone app, RetroArch core, OpenEmu).
-- Streamed game: `Moonlight stream <host uuid> <app name>`.
+- Streamed game: Moonlight Enhanced if installed. It has no URL scheme or command line, so Mneme opens it (it shows the host used last) and copies the title for its search field. Otherwise moonlight-qt: `Moonlight stream <host uuid> <app name>`.
 
 Processes get argument arrays, never a shell. Mneme records each launch in `session` for Recently Played.
 

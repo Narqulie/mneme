@@ -1,5 +1,7 @@
 #!/bin/bash
-# Build a release Mneme.app (ad-hoc signed) into dist/. VERSION=1.2.3 sets the version.
+# Build a release Mneme.app into dist/. VERSION=1.2.3 sets the version.
+# SIGN_ID="Developer ID Application: …" signs it for notarization (hardened runtime, secure timestamp);
+# without it the app is ad-hoc signed for local use.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=${VERSION:-0.0.0}
@@ -30,5 +32,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP"
+if [ -n "${SIGN_ID:-}" ]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
 echo "built $APP"

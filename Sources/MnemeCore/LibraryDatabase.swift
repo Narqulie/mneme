@@ -126,6 +126,15 @@ public enum LibraryDatabase {
             try db.create(index: "entry_file_path", on: "entry_file", columns: ["path"], unique: true)
             try db.create(index: "session_entry", on: "session", columns: ["entry_id"])
         }
+        schema.registerMigration("v6-stream-path") { db in
+            // Streamed game paths no longer carry the host name (?host=…), so a host rename keeps them.
+            for table in ["entry_file", "dismissed"] {
+                try db.execute(sql: """
+                    UPDATE \(table) SET path = substr(path, 1, instr(path, '?') - 1)
+                    WHERE path LIKE 'moonlight://%' AND instr(path, '?') > 0
+                    """)
+            }
+        }
         return schema
     }
 }

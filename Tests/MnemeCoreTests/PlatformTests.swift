@@ -71,7 +71,8 @@ import Testing
         }
     }
 
-    @Test func moonlightGamesAreReadFromItsPreferences_andStreamPlanUsesItsCli() throws {
+    @Test func streamedGamesComeFromBothMoonlightClients_onceEach() throws {
+        // moonlight-qt: flat Qt preferences.
         let plist: [String: Any] = [
             "hosts.size": 1, "hosts.1.uuid": "ABCD", "hosts.1.hostname": "GamingPC",
             "hosts.1.apps.size": 3,
@@ -79,36 +80,61 @@ import Testing
             "hosts.1.apps.2.name": "Hidden Thing", "hosts.1.apps.2.id": 2, "hosts.1.apps.2.hidden": true,
             "hosts.1.apps.3.name": "The Witcher 3: Wild Hunt", "hosts.1.apps.3.id": 3, "hosts.1.apps.3.hidden": false,
         ]
-        let prefs = temp.appendingPathComponent("moonlight.plist")
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let prefs = temp.appendingPathComponent("moonlight.plist")
         try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: prefs)
-        let art = try touch("boxart/ABCD/1.png")
+        let qtArt = try touch("qt/ABCD/3.png")
 
-        let games = Moonlight.games(preferences: prefs, boxart: temp.appendingPathComponent("boxart"))
-        #expect(games.map(\.name) == ["Cyberpunk 2077", "The Witcher 3: Wild Hunt"])
-        #expect(games[0].boxart == art && games[1].boxart == nil)
+        // Moonlight Enhanced: its Core Data tables, with a custom host name and one game both clients know.
+        let store = temp.appendingPathComponent("Moonlight_macOS.sqlite")
+        try DatabaseQueue(path: store.path).write { db in
+            try db.execute(sql: """
+                CREATE TABLE ZHOST (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZNAME TEXT, ZCUSTOMNAME TEXT);
+                CREATE TABLE ZAPP (Z_PK INTEGER PRIMARY KEY, ZHOST INTEGER, ZID TEXT, ZNAME TEXT, ZHIDDEN INTEGER);
+                INSERT INTO ZHOST VALUES (1, 'ABCD', 'DESKTOP-1', 'Living Room');
+                INSERT INTO ZAPP VALUES (1, 1, '1', 'Cyberpunk 2077', 0), (2, 1, '9', 'Teardown', 0), (3, 1, '7', 'Hidden', 1);
+                """)
+        }
+        let enhancedArt = try touch("enhanced/ABCD/1.png")
 
-        let address = games[1].address
-        #expect(StreamAddress(address.path) == address)                 // survives the colon and spaces
-        #expect(address.platform == "stream:GamingPC" && GamePlatform.displayName(address.platform) == "GamingPC")
+        let sources = Moonlight.Sources(qtPreferences: prefs, qtBoxart: temp.appendingPathComponent("qt"),
+                                        enhancedStore: store, enhancedBoxart: temp.appendingPathComponent("enhanced"))
+        let games = Moonlight.games(from: sources)
+        #expect(games.map(\.name) == ["Cyberpunk 2077", "Teardown", "The Witcher 3: Wild Hunt"])
+        #expect(games[0].boxart == enhancedArt && games[0].hostName == "Living Room")   // Enhanced wins
+        #expect(games[2].boxart == qtArt)
 
-        let apps = temp.appendingPathComponent("Applications")
-        _ = try touch("Applications/Moonlight.app/Contents/Info.plist")
-        let plan = try LaunchPlan.make(kind: "stream", path: address.path, platform: address.platform, chosen: nil,
-                                       installed: Installed(applications: [apps], retroArchCores: temp))
-        #expect(plan == .run(executable: apps.appendingPathComponent("Moonlight.app/Contents/MacOS/Moonlight"),
-                             arguments: ["stream", "ABCD", "The Witcher 3: Wild Hunt"]))
+        let address = games[2].address
+        #expect(StreamAddress(address.path)?.app == "The Witcher 3: Wild Hunt")   // survives the colon and spaces
+        #expect(!address.path.contains("Living"))                                 // the host name is not in the path
     }
 
-    @Test func streamImportAddsOnce_andARemovedGameStaysRemoved() throws {
+    @Test func streamPlanOpensMoonlightEnhanced_elseStartsTheGameWithMoonlight() throws {
+        let path = StreamAddress(host: "ABCD", hostName: "GamingPC", app: "Teardown").path
+        let apps = temp.appendingPathComponent("Applications")
+        let installed = Installed(applications: [apps], retroArchCores: temp)
+        func plan() throws -> LaunchPlan {
+            try LaunchPlan.make(kind: "stream", path: path, platform: "stream:GamingPC", chosen: nil, installed: installed)
+        }
+        #expect(throws: LaunchPlan.Failure.noMoonlight) { try plan() }
+        _ = try touch("Applications/Moonlight.app/Contents/Info.plist")
+        #expect(try plan() == .run(executable: apps.appendingPathComponent("Moonlight.app/Contents/MacOS/Moonlight"),
+                                   arguments: ["stream", "ABCD", "Teardown"]))
+        _ = try touch("Applications/MoonlightEnhanced.app/Contents/Info.plist")
+        #expect(try plan() == .open(apps.appendingPathComponent("MoonlightEnhanced.app")))
+    }
+
+    @Test func streamImportAddsOnce_followsAHostRename_andARemovedGameStaysRemoved() throws {
         let pool = try library()
-        let games = [StreamGame(hostID: "ABCD", hostName: "GamingPC", appID: 1, name: "Teardown", boxart: nil),
-                     StreamGame(hostID: "ABCD", hostName: "GamingPC", appID: 2, name: "Desktop", boxart: nil)]
+        let games = [StreamGame(hostID: "ABCD", hostName: "GamingPC", appID: "1", name: "Teardown", boxart: nil),
+                     StreamGame(hostID: "ABCD", hostName: "GamingPC", appID: "2", name: "Desktop", boxart: nil)]
         #expect(try LibraryStore.importStreams(games, into: pool).added == 2)
-        #expect(try LibraryStore.importStreams(games, into: pool).added == 0)
+        let renamed = games.map { StreamGame(hostID: $0.hostID, hostName: "Den", appID: $0.appID, name: $0.name, boxart: nil) }
+        #expect(try LibraryStore.importStreams(renamed, into: pool).added == 0)
+        #expect(try pool.read { try LibraryStore.entries($0) }.allSatisfy { $0.platform == "stream:Den" })
 
         let desktop = try pool.read { try LibraryStore.entries($0) }.first { $0.title == "Desktop" }!
-        #expect(desktop.platform == "stream:GamingPC" && desktop.kind == "stream")
+        #expect(desktop.kind == "stream")
         try LibraryStore.remove(entryID: desktop.id, in: pool)
         #expect(try LibraryStore.importStreams(games, into: pool).added == 0)
         #expect(try pool.read { try LibraryStore.entries($0) }.map(\.title) == ["Teardown"])

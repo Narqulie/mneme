@@ -133,6 +133,9 @@ public struct Installed: Sendable {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
+    /// Moonlight Enhanced's app; its bundle is named MoonlightEnhanced.
+    public var moonlightEnhanced: URL? { app("MoonlightEnhanced") ?? app("Moonlight Enhanced") }
+
     public func isAvailable(_ emulator: Emulator) -> Bool {
         switch emulator {
         case .retroArch(let core): app("RetroArch") != nil && self.core(core) != nil
@@ -155,13 +158,13 @@ public enum LaunchPlan: Equatable, Sendable {
     case run(executable: URL, arguments: [String])  // RetroArch with a core, Moonlight stream
 
     public enum Failure: LocalizedError, Equatable {
-        case missingFile(String), noPlatform, noEmulator(String), noMoonlight(String)
+        case missingFile(String), noPlatform, noEmulator(String), noMoonlight
         public var errorDescription: String? {
             switch self {
             case .missingFile(let path): "The file is gone: \(path)"
             case .noPlatform: "Choose which system this game is for first."
             case .noEmulator(let platform): "No emulator for \(platform) is installed. Install RetroArch with a core for it, OpenEmu, or a standalone emulator."
-            case .noMoonlight(let host): "Streaming needs Moonlight (brew install --cask moonlight), paired with \(host)."
+            case .noMoonlight: "Streaming needs Moonlight Enhanced or Moonlight, paired with the host."
             }
         }
     }
@@ -170,7 +173,10 @@ public enum LaunchPlan: Equatable, Sendable {
                             installed: Installed) throws -> LaunchPlan {
         if kind == "stream" {
             guard let stream = StreamAddress(path) else { throw Failure.missingFile(path) }
-            guard let moonlight = installed.app("Moonlight") else { throw Failure.noMoonlight(stream.hostName) }
+            // Moonlight Enhanced cannot be told which game to start, so it opens on its own home page
+            // (the host used last). moonlight-qt starts the game directly.
+            if let enhanced = installed.moonlightEnhanced { return .open(enhanced) }
+            guard let moonlight = installed.app("Moonlight") else { throw Failure.noMoonlight }
             return .run(executable: moonlight.appendingPathComponent("Contents/MacOS/Moonlight"),
                         arguments: ["stream", stream.host, stream.app])
         }

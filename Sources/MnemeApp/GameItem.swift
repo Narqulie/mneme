@@ -175,10 +175,10 @@ final class LibraryModel {
         return MetadataSync(service: TGDBClient(key: key), catalog: catalog, library: pool, artDirectory: MnemePaths.art)
     }
 
-    private func flash(_ text: String) {
+    private func flash(_ text: String, for duration: Duration = .seconds(3)) {
         notice = text
         AccessibilityNotification.Announcement(text).post()
-        Task { try? await Task.sleep(for: .seconds(3)); if notice == text { notice = nil } }
+        Task { try? await Task.sleep(for: duration); if notice == text { notice = nil } }
     }
 
     private func run(_ work: () throws -> Void) {
@@ -190,6 +190,12 @@ final class LibraryModel {
             let plan = try LaunchPlan.make(kind: item.kind, path: item.path, platform: item.platform,
                                            chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
             try await Launcher.run(plan)
+            if item.kind == "stream", case .open = plan {
+                // Moonlight Enhanced opens on its host page but cannot be told the game; hand over the title.
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item.title, forType: .string)
+                flash("Moonlight Enhanced is open. \(item.title) is copied: paste it into its search field.", for: .seconds(8))
+            }
             if let pool { run { try LibraryStore.recordLaunch(entryID: item.entryID, in: pool) } }
         } catch {
             failure = "Can't launch \(item.title). \(error.localizedDescription)"

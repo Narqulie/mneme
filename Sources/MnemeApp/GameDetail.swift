@@ -182,9 +182,15 @@ struct GameDetail: View {
             Text(game.kind == "stream" ? "Streaming" : "Location").font(.title2.bold())
             VStack(alignment: .leading, spacing: 14) {
                 if game.kind == "stream" {
-                    Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")
-                    if model.installed.app("Moonlight") == nil {
-                        Text("Install Moonlight (brew install --cask moonlight) and pair it with \(game.platformName) to play.")
+                    if model.installed.moonlightEnhanced != nil {
+                        Label("Streams from \(game.platformName) with Moonlight Enhanced", systemImage: "play.tv")
+                        Text("Play opens Moonlight Enhanced and copies the title for its search field.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else if model.installed.app("Moonlight") != nil {
+                        Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")
+                    } else {
+                        Label("Streams from \(game.platformName)", systemImage: "play.tv")
+                        Text("Install Moonlight Enhanced or Moonlight and pair it with \(game.platformName) to play.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 } else {
