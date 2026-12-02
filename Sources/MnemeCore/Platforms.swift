@@ -189,6 +189,11 @@ public enum LaunchPlan: Equatable, Sendable {
             guard let moonlight = installed.moonlightQt else { throw Failure.noMoonlight }
             return .launch(app: moonlight, arguments: ["stream", stream.host, stream.app])
         }
+        if kind == "steam" {
+            // The Steam client starts it (overlay, cloud saves); it says itself when Steam is missing.
+            guard let url = URL(string: path), SteamLibrary.appID(path) != nil else { throw Failure.missingFile(path) }
+            return .open(url)
+        }
         let file = URL(fileURLWithPath: path)
         guard FileManager.default.fileExists(atPath: path) else { throw Failure.missingFile(path) }
         guard kind == "rom" else { return .open(file) }

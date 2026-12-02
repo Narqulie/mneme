@@ -125,7 +125,7 @@ struct LibraryGrid: View {
         Button(game.favourite ? "Remove from Favourites" : "Add to Favourites",
                systemImage: game.favourite ? "heart.slash" : "heart") { model.toggleFavourite(game) }
         CollectionMenu(game: game, model: model)
-        if game.kind != "stream" {
+        if game.isFile {
             Button("Show in Finder", systemImage: "folder") { game.reveal() }
         }
         Divider()

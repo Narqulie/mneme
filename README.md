@@ -18,6 +18,7 @@ Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID 
 
 - **Mac games.** Drop `.app` bundles, executables or whole folders on the window, or use Add Games (⌘O). Mneme searches folders for apps and ROMs and skips loose helper binaries.
 - **ROMs.** The system comes from the file type (`.sfc`, `.gba`, `.z64` and others) or, for disc images and archives, from a folder named after the system (`PS1/Crash.cue`). Each system uses the first installed emulator: a standalone app such as Dolphin, DuckStation or mGBA, a RetroArch core, or OpenEmu. You can pick another one per system.
+- **Steam games.** Games installed through the Steam client on the Mac are added when Mneme starts, matched by their Steam app id, and started through Steam.
 - **Games streamed from Sunshine.** Each time Mneme starts it reads the games that [Moonlight Enhanced](https://github.com/skyhua0224/moonlight-macos-enhanced) or [Moonlight](https://moonlight-stream.org) lists for your paired PC, with Sunshine's box art. With Moonlight Enhanced, Play opens it on the host you used last and copies the game's title for its search field, because Moonlight Enhanced cannot yet be told which game to start. With Moonlight alone, Play starts the game directly (`Moonlight stream <host> <game>`). A streamed game you remove stays removed.
 - **Is the PC on?** The sidebar shows a streaming host in green when Sunshine answers. Wake (right-click the host, or on a game page) sends a Wake-on-LAN packet, and Play wakes a sleeping host first. The PC's network card needs Wake-on-LAN turned on, and macOS asks once for Local Network access.
 - **Collections.** Your own shelves next to Favourites: right-click a cover, or use More on a game page.
@@ -48,7 +49,7 @@ Steam needs no key. ROMs, and games Steam doesn't list, need a TheGamesDB API ke
 
 ## What leaves your Mac
 
-Mneme sends the title of each game you add (including Sunshine entries and any app you add) to store.steampowered.com and, with a key, api.thegamesdb.net, and downloads images from their servers. On your home network it also asks your streaming PC's Sunshine whether it is up, and sends Wake-on-LAN when you ask. Nothing else is sent. It reads Moonlight Enhanced's and Moonlight's local game lists to find streamed games, without changing them.
+Mneme sends the title of each game you add (including Sunshine entries and any app you add) to store.steampowered.com and, with a key, api.thegamesdb.net, and downloads images from their servers. On your home network it also asks your streaming PC's Sunshine whether it is up, and sends Wake-on-LAN when you ask. Nothing else is sent. It reads Moonlight Enhanced's and Moonlight's local game lists and the Steam client's app manifests, without changing them.
 
 ## Where things are kept
 

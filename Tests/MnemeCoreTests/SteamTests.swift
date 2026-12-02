@@ -145,3 +145,62 @@ final class StubSteam: SteamService, @unchecked Sendable {
         return url
     }
 }
+
+@Suite struct SteamLibraryTests {
+    @Test func installedGamesComeFromEveryLibraryFolder_andHandAddedAppsAreNotDoubled() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-steamlib-\(UUID().uuidString)")
+        let second = root.appendingPathComponent("External Drive/SteamLibrary")
+        func write(_ url: URL, _ text: String) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try write(root.appendingPathComponent("steamapps/libraryfolders.vdf"), """
+            "libraryfolders"
+            {
+            \t"0" { "path" "\(root.path)" "apps" { "620" "123" } }
+            \t"1"
+            \t{
+            \t\t"path"\t\t"\(second.path)"
+            \t}
+            }
+            """)
+        func manifest(_ id: Int, _ name: String, _ dir: String, flags: Int = 4) -> String {
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"\(id)\"\n\t\"name\"\t\t\"\(name)\"\n\t\"StateFlags\"\t\t\"\(flags)\"\n\t\"installdir\"\t\t\"\(dir)\"\n\t\"UserConfig\" { \"language\" \"english\" }\n}\n"
+        }
+        try write(root.appendingPathComponent("steamapps/appmanifest_620.acf"), manifest(620, "Portal 2", "Portal 2"))
+        try write(root.appendingPathComponent("steamapps/appmanifest_228980.acf"), manifest(228980, "Steamworks Common Redistributables", "Steamworks Shared"))
+        try write(root.appendingPathComponent("steamapps/appmanifest_9.acf"), manifest(9, "Downloading", "D", flags: 1026))
+        try write(second.appendingPathComponent("steamapps/appmanifest_1145360.acf"), manifest(1145360, "Hades", "Hades"))
+
+        let games = SteamLibrary.installed(root: root)
+        #expect(games.map(\.name) == ["Hades", "Portal 2"])
+        #expect(games[0].path == "steam://rungameid/1145360" && SteamLibrary.appID(games[0].path) == 1145360)
+        #expect(games[0].folder.path.hasSuffix("SteamLibrary/steamapps/common/Hades"))
+
+        let dir = root.appendingPathComponent("db")
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let portalApp = root.appendingPathComponent("steamapps/common/Portal 2/Portal 2.app")
+        try FileManager.default.createDirectory(at: portalApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        _ = try LibraryStore.add(urls: [portalApp], to: pool)            // added by hand earlier
+        #expect(try LibraryStore.importSteam(games, into: pool).added == 1)
+        #expect(try LibraryStore.importSteam(games, into: pool).added == 0)
+        let hades = try #require(try pool.read { try LibraryStore.entries($0) }.first { $0.kind == "steam" })
+        #expect(try LaunchPlan.make(kind: "steam", path: hades.path, platform: nil, chosen: nil,
+                                    installed: Installed(applications: [], retroArchCores: root)) == .open(URL(string: hades.path)!))
+        try LibraryStore.remove(entryID: hades.id, in: pool)
+        #expect(try LibraryStore.importSteam(games, into: pool).added == 0)   // removed stays removed
+    }
+
+    @Test func aSteamGameIsMatchedByItsAppIDNotItsTitle() async throws {
+        let base = MetadataSyncTests()
+        let (catalog, library, art) = try base.setUp()
+        let game = InstalledSteamGame(appID: 1145360, name: "HADES (beta branch)", folder: art)
+        _ = try LibraryStore.importSteam([game], into: library)
+        let steam = StubSteam()
+        steam.games[1145360] = SteamGame(id: 1145360, name: "Hades")
+        let sync = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        #expect(try await sync.syncPending().matched == 1)
+        #expect(steam.searchCalls.isEmpty)
+    }
+}

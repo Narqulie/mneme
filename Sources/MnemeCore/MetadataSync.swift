@@ -142,16 +142,18 @@ public actor MetadataSync {
 
     /// Runs the automatic match again for one entry that already exists in the library.
     public func rematch(entryID: Int64) async throws -> RematchResult {
-        let found: (title: String, state: String?, platform: String?)? = try await library.read { db in
+        let found: (title: String, state: String?, platform: String?, path: String)? = try await library.read { db in
             try Row.fetchOne(db, sql: """
-                SELECT e.title, e.platform, (SELECT state FROM match WHERE entry_id = e.id) AS state FROM entry e WHERE e.id = ?
-                """, arguments: [entryID]).map { ($0["title"], $0["state"], $0["platform"]) }
+                SELECT e.title, e.platform, (SELECT state FROM match WHERE entry_id = e.id) AS state,
+                       (SELECT path FROM entry_file WHERE entry_id = e.id) AS path
+                FROM entry e WHERE e.id = ?
+                """, arguments: [entryID]).map { ($0["title"], $0["state"], $0["platform"], $0["path"]) }
         }
         guard let found else { return .noMatch }
         if found.state == "override" { return .keptManual }
         try prepare()
         steamPaused = false; tgdbPaused = false
-        let outcome = try await apply(try await find(found.title, platform: found.platform), entryID: entryID,
+        let outcome = try await apply(try await find(found.title, platform: found.platform, path: found.path), entryID: entryID,
                                       title: found.title, platform: found.platform)
         if case .matched(let name) = outcome { return .matched(name) }
         return .noMatch
@@ -170,7 +172,16 @@ public actor MetadataSync {
 
     /// Mac and streamed games: Steam first (an exact title, no allowance used), then TheGamesDB.
     /// Network errors are thrown; refusals pause that source for the rest of the run.
-    private func find(_ title: String, platform: String?) async throws -> Found {
+    private func find(_ title: String, platform: String?, path: String) async throws -> Found {
+        // A game from the Steam client carries its app id: no title matching needed.
+        if let appID = SteamLibrary.appID(path), let steam, !steamPaused {
+            do {
+                if let game = try await steam.details(appID: appID) { return .steam(game) }
+            } catch SteamError.http(429) {
+                steamPaused = true
+                return .deferred
+            }
+        }
         let desktop = GamePlatform.isDesktop(platform)
         var steamHits: [SteamHit] = []
         if desktop, let steam {
@@ -237,9 +248,9 @@ public actor MetadataSync {
         // A ROM whose system is not chosen yet waits: matching it against every platform would guess.
         // Without a TheGamesDB key ROMs wait too; only Steam is asked, and only about Mac and streamed games.
         let noKey = service == nil
-        let (pending, waiting): ([(id: Int64, title: String, platform: String?)], Int) = try await library.read { db in
+        let (pending, waiting): ([(id: Int64, title: String, platform: String?, path: String)], Int) = try await library.read { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT e.id, e.title, e.platform, f.kind FROM entry e JOIN entry_file f ON f.entry_id = e.id
+                SELECT e.id, e.title, e.platform, f.kind, f.path FROM entry e JOIN entry_file f ON f.entry_id = e.id
                 WHERE NOT EXISTS (SELECT 1 FROM lookup l WHERE l.entry_id = e.id)
                   AND NOT EXISTS (SELECT 1 FROM match m WHERE m.entry_id = e.id)
                   AND NOT (f.kind = 'rom' AND e.platform IS NULL)
@@ -247,7 +258,7 @@ public actor MetadataSync {
                 """)
             let roms = rows.filter { $0["kind"] == "rom" }
             let asked = noKey ? rows.filter { $0["kind"] != "rom" } : rows
-            return (asked.map { ($0["id"], $0["title"], $0["platform"]) }, noKey ? roms.count : 0)
+            return (asked.map { ($0["id"], $0["title"], $0["platform"], $0["path"]) }, noKey ? roms.count : 0)
         }
         var report = SyncReport(waitingForKey: waiting)
         guard !pending.isEmpty else { return report }
@@ -261,7 +272,7 @@ public actor MetadataSync {
                 report.stoppedEarly = "TheGamesDB monthly allowance nearly used (\(left) left)."
             }
             do {
-                let found = try await find(entry.title, platform: entry.platform)
+                let found = try await find(entry.title, platform: entry.platform, path: entry.path)
                 switch found {
                 case .tgdb(_, let search), .miss(let search, _):
                     report.remainingAllowance = search.remaining ?? report.remainingAllowance

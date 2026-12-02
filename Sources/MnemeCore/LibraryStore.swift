@@ -156,6 +156,28 @@ public enum LibraryStore {
         return result
     }
 
+    /// Adds games installed through the Steam client. A game whose app was already added by hand
+    /// (a path inside its install folder) is left as it is, and a removed one stays removed.
+    public static func importSteam(_ games: [InstalledSteamGame], into pool: DatabasePool) throws -> AddResult {
+        var result = AddResult()
+        let now = Int64(Date().timeIntervalSince1970)
+        try pool.write { db in
+            for game in games {
+                let byHand = game.folder.path + "/"
+                if try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ?)
+                        OR EXISTS(SELECT 1 FROM entry_file WHERE path = ? OR substr(path, 1, ?) = ?)
+                    """, arguments: [game.path, game.path, byHand.count, byHand]) == true {
+                    result.skipped += 1
+                    continue
+                }
+                try insert(db, title: game.name, path: game.path, kind: "steam", platform: nil, cover: nil, at: now)
+                result.added += 1
+            }
+        }
+        return result
+    }
+
     /// Sets the system of a ROM and forgets past lookups so it is matched again on that platform.
     public static func setPlatform(_ key: String, entryID: Int64, in pool: DatabasePool) throws {
         try pool.write { db in
@@ -243,10 +265,10 @@ public enum LibraryStore {
     /// the next time the game is added.
     public static func remove(entryID: Int64, in pool: DatabasePool) throws {
         try pool.write { db in
-            // A streamed game would come back with the next Moonlight import; remember it was removed.
+            // A streamed or Steam game would come back with the next import; remember it was removed.
             try db.execute(sql: """
                 INSERT OR IGNORE INTO dismissed(path)
-                SELECT path FROM entry_file WHERE entry_id = ? AND kind = 'stream'
+                SELECT path FROM entry_file WHERE entry_id = ? AND kind IN ('stream', 'steam')
                 """, arguments: [entryID])
             try db.execute(sql: "DELETE FROM entry WHERE id = ?", arguments: [entryID])
         }

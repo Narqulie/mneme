@@ -60,6 +60,8 @@ struct GameItem: Identifiable, Hashable {
     var platformName: String { GamePlatform.displayName(platform) }
     /// False for a ROM whose system is not chosen yet: it belongs to no platform, not to Mac.
     var placed: Bool { platform != nil || kind != "rom" }
+    /// A file on this Mac (not a stream or a Steam game), so Show in Finder applies.
+    var isFile: Bool { kind != "stream" && kind != "steam" }
 
     /// The cache names files `<sha256>.<ext>`; the extension is not stored, so list the folder.
     static func cachedArt() -> [String: URL] {
@@ -143,6 +145,19 @@ final class LibraryModel {
             let result = try await Task.detached { try LibraryStore.importStreams(Moonlight.games(), into: pool) }.value
             if result.added > 0 {
                 flash("Added \(result.added) streamed \(result.added == 1 ? "game" : "games") from Moonlight")
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    /// Brings in games installed through the Steam client. Silent when Steam is absent.
+    func importSteam() async {
+        guard let pool else { return }
+        do {
+            let result = try await Task.detached { try LibraryStore.importSteam(SteamLibrary.installed(), into: pool) }.value
+            if result.added > 0 {
+                flash("Added \(result.added) \(result.added == 1 ? "game" : "games") from Steam")
             }
         } catch {
             failure = error.localizedDescription
