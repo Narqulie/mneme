@@ -41,6 +41,10 @@ struct MnemeApp: App {
                 Button("Match Games Again") { Task { await model.syncMetadata(retryMisses: true) } }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
+            CommandGroup(after: .toolbar) {
+                Button(model.couchMode ? "Leave Couch Mode" : "Couch Mode") { model.couchMode.toggle() }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+            }
             CommandMenu("Game") { GameCommands() }
         }
         Settings { SettingsView(model: model) }

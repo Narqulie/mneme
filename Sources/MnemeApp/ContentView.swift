@@ -203,6 +203,23 @@ struct ContentView: View {
                 }
             }
         }
+        .overlay {
+            if model.couchMode {
+                CouchMode(model: model) { model.couchMode = false }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: model.couchMode)
+        .toolbarVisibility(model.couchMode ? .hidden : .automatic, for: .windowToolbar)
+        .onChange(of: model.couchMode) {
+            // Couch mode fills the screen; leaving it restores the window.
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+            if window.styleMask.contains(.fullScreen) != model.couchMode { window.toggleFullScreen(nil) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .couchInput)) { note in
+            if note.object as? CouchInput == .toggle, !model.couchMode { model.couchMode = true }
+        }
+        .task { ControllerInput.shared.start() }
         .onChange(of: model.requestedGame) {
             guard let id = model.requestedGame else { return }
             model.requestedGame = nil

@@ -81,6 +81,8 @@ final class LibraryModel {
     private(set) var items: [GameItem] = []
     /// A game page asked for from outside: Spotlight or a mneme:// link.
     var requestedGame: Int64?
+    /// Full-screen browsing for a controller; see CouchMode.
+    var couchMode = false
     /// Emulator picked per platform key; platforms without a pick use the first installed one.
     private(set) var emulators: [String: Emulator] = [:]
     private(set) var collections: [GameCollection] = []
