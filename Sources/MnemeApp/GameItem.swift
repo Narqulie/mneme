@@ -79,6 +79,8 @@ struct GameItem: Identifiable, Hashable {
 @MainActor @Observable
 final class LibraryModel {
     private(set) var items: [GameItem] = []
+    /// A game page asked for from outside: Spotlight or a mneme:// link.
+    var requestedGame: Int64?
     /// Emulator picked per platform key; platforms without a pick use the first installed one.
     private(set) var emulators: [String: Emulator] = [:]
     private(set) var collections: [GameCollection] = []
@@ -119,6 +121,7 @@ final class LibraryModel {
                 let art = GameItem.cachedArt()
                 items = entries.map { GameItem(entry: $0, art: art) }
                 emulators = choices
+                Spotlight.index(items)
             }
         } catch {
             failure = String(describing: error)
@@ -149,6 +152,20 @@ final class LibraryModel {
         } catch {
             failure = error.localizedDescription
         }
+    }
+
+    /// mneme://game/<title or id> opens a game's page; mneme://play/<title or id> starts it.
+    /// Shortcuts can run these with Open URL.
+    func open(_ url: URL) async {
+        guard url.scheme == "mneme", let action = url.host() else { return }
+        let key = url.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let wanted = TitleMatcher.normalize(key)
+        guard let item = items.first(where: { String($0.entryID) == key })
+                ?? items.first(where: { TitleMatcher.normalize($0.title) == wanted })
+                ?? items.first(where: { TitleMatcher.normalize($0.title).hasPrefix(wanted) })
+        else { failure = "No game called \(key) in your library."; return }
+        requestedGame = item.entryID
+        if action == "play" { await play(item) }
     }
 
     /// Brings in games installed through the Steam client. Silent when Steam is absent.

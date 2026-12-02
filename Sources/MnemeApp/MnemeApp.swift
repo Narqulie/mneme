@@ -1,3 +1,4 @@
+@preconcurrency import CoreSpotlight
 import SwiftUI
 import GRDB
 import MnemeCore
@@ -6,6 +7,7 @@ import MnemeCore
 struct MnemeApp: App {
     let startupError: String?
     let model: LibraryModel
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     init() {
         do {
@@ -18,6 +20,7 @@ struct MnemeApp: App {
             model = LibraryModel(pool: nil, catalog: nil)
             startupError = String(describing: error)
         }
+        Spotlight.model = model
         // `swift run` launches without a bundle; make it a regular, focusable app.
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
@@ -79,5 +82,17 @@ private struct GameCommands: View {
         Button("Remove from Library…") { actions?.remove() }
             .keyboardShortcut(.delete)
             .disabled(actions == nil)
+    }
+}
+
+/// A game chosen in Spotlight arrives as a user activity, which SwiftUI does not pass to a `Window` scene.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+              let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              let id = Spotlight.entryID(identifier) else { return false }
+        MainActor.assumeIsolated { Spotlight.model?.requestedGame = id }
+        return true
     }
 }

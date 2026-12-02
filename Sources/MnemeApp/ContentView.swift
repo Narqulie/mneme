@@ -203,6 +203,13 @@ struct ContentView: View {
                 }
             }
         }
+        .onChange(of: model.requestedGame) {
+            guard let id = model.requestedGame else { return }
+            model.requestedGame = nil
+            search = ""
+            path = [id]
+        }
+        .onOpenURL { url in Task { await model.open(url) } }
         // A sidebar choice always shows that list, even from a game page.
         .onChange(of: selection) { path = [] }
         // Typing a search while a game is open shows the results, not the game.
