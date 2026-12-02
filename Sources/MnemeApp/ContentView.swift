@@ -1,0 +1,207 @@
+import MnemeCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum SidebarItem: Hashable {
+    case library, favourites, recent, needsALook
+    case platform(String?)   // a GamePlatform key or stream:<host>; nil for Mac apps
+
+    var title: String {
+        switch self {
+        case .library: "Library"
+        case .favourites: "Favourites"
+        case .recent: "Recently Played"
+        case .needsALook: "Needs a Look"
+        case .platform(let key): GamePlatform.displayName(key)
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .library: "square.grid.2x2"
+        case .favourites: "heart"
+        case .recent: "clock"
+        case .needsALook: "questionmark.circle"
+        case .platform(let key): GamePlatform.symbol(key)
+        }
+    }
+}
+
+struct ContentView: View {
+    @Bindable var model: LibraryModel
+    let startupError: String?
+
+    @State private var selection: SidebarItem? = .library
+    @State private var path: [Int64] = []
+    @State private var search = ""
+    @State private var dropTargeted = false
+
+    /// Platform keys in the library, Mac first, then by name.
+    private var platforms: [String?] {
+        func order(_ key: String?) -> String { key == nil ? "" : GamePlatform.displayName(key) }
+        return Set(model.items.filter(\.placed).map(\.platform)).sorted { order($0) < order($1) }
+    }
+
+    private var visible: [GameItem] {
+        var list = model.items
+        switch selection {
+        case .favourites: list = list.filter(\.favourite)
+        case .needsALook: list = list.filter { !$0.matched }
+        case .platform(let key): list = list.filter { $0.placed && $0.platform == key }
+        case .recent: list = list.filter { $0.lastPlayed != nil }   // the grid sorts by last played
+        default: break
+        }
+        if !search.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(search) } }
+        return list
+    }
+
+    /// A sidebar row. The tag goes after the badge: the other way round the List cannot select it.
+    private func row(_ item: SidebarItem, count: Int) -> some View {
+        Label(item.title, systemImage: item.symbol)
+            .badge(count)
+            .tag(item)
+    }
+
+    private var emptyTitle: String {
+        switch selection {
+        case .favourites: "No favourites yet"
+        case .needsALook: "Nothing needs a look"
+        case .recent: "Nothing played yet"
+        default: "No games here"
+        }
+    }
+
+    private var emptyHint: String {
+        switch selection {
+        case .favourites: "Click the heart on a game to keep it here."
+        case .needsALook: "Games with no catalog match show up here."
+        case .recent: "Games you start from Mneme show up here."
+        default: "Try a different search."
+        }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            // Standard List in a split view: the system supplies the floating glass sidebar.
+            List(selection: $selection) {
+                row(.library, count: model.items.count)
+                row(.favourites, count: model.items.filter(\.favourite).count)
+                row(.recent, count: 0)
+                row(.needsALook, count: model.items.filter { !$0.matched }.count)
+                // Only worth a section once the library spans more than one platform.
+                if platforms.count > 1 {
+                    Section("Platforms") {
+                        ForEach(platforms, id: \.self) { key in
+                            row(.platform(key), count: model.items.filter { $0.placed && $0.platform == key }.count)
+                        }
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
+        } detail: {
+            NavigationStack(path: $path) {
+                Group {
+                    if let startupError {
+                        ContentUnavailableView("Database failed to open",
+                            systemImage: "exclamationmark.triangle", description: Text(startupError))
+                    } else if model.items.isEmpty {
+                        ContentUnavailableView {
+                            Label("No games yet", systemImage: "tray")
+                        } description: {
+                            Text("Drop apps, executables or folders here.")
+                        } actions: {
+                            Button("Add Games…", systemImage: "plus") { model.importing = true }
+                                .buttonStyle(.glassProminent)
+                                .controlSize(.large)
+                        }
+                    } else if visible.isEmpty {
+                        ContentUnavailableView(emptyTitle, systemImage: selection?.symbol ?? "tray",
+                                               description: Text(emptyHint))
+                    } else {
+                        LibraryGrid(games: visible, model: model,
+                                    showsFeatured: selection == .library && search.isEmpty,
+                                    sort: selection == .recent ? .lastPlayed : .name)
+                            .id(selection)   // each list starts with its own sort and no genre filter
+                    }
+                }
+                .navigationTitle(selection?.title ?? "Library")
+                // Resolve by id so the page follows edits, matches and favourites as the library changes.
+                .navigationDestination(for: Int64.self) { id in
+                    if let game = model.items.first(where: { $0.id == id }) {
+                        GameDetail(game: game, model: model)
+                    } else {
+                        ContentUnavailableView("This game is no longer in your library", systemImage: "tray")
+                    }
+                }
+            }
+        }
+        .searchable(text: $search, placement: .toolbar, prompt: "Search games")
+        .toolbar {
+            // Library-level action: only on the grid, so a game page's toolbar holds that game's actions.
+            if path.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Add Games…", systemImage: "plus") { model.importing = true }
+                }
+            }
+        }
+        // A sidebar choice always shows that list, even from a game page.
+        .onChange(of: selection) { path = [] }
+        // Typing a search while a game is open shows the results, not the game.
+        .onChange(of: search) { if !search.isEmpty { path = [] } }
+        .dropDestination(for: URL.self) { urls, _ in
+            model.add(urls)
+            return !urls.isEmpty
+        } isTargeted: { dropTargeted = $0 }
+        .fileImporter(isPresented: $model.importing,
+                      allowedContentTypes: [.application, .unixExecutable, .folder, .data],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { model.add(urls) }
+        }
+        .overlay { if dropTargeted { DropHint() } }
+        .overlay(alignment: .top) { if let notice = model.notice { Toast(text: notice) } }
+        .animation(.smooth, value: dropTargeted)
+        .animation(.smooth, value: model.notice)
+        .task {
+            Task { await model.importStreams(); await model.syncMetadata() }
+            await model.observe()
+        }
+        .overlay(alignment: .bottomLeading) {
+            if let status = model.syncStatus {
+                Text(status).font(.caption).padding(.horizontal, 12).padding(.vertical, 6)
+                    .glassEffect(.regular, in: .capsule).padding(14).allowsHitTesting(false)
+            }
+        }
+        .alert("Something went wrong", isPresented: .init(
+            get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+            Button("OK") {}
+        } message: { Text(model.failure ?? "") }
+    }
+}
+
+/// Transient control-layer feedback while dragging: a glass panel over a tinted rim.
+private struct DropHint: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 28)
+                .strokeBorder(Color.accentColor.opacity(0.8), style: .init(lineWidth: 3, dash: [10, 8]))
+                .padding(10)
+            Label("Drop to add to your library", systemImage: "plus.circle.fill")
+                .font(.title2.weight(.semibold))
+                .padding(.horizontal, 28).padding(.vertical, 20)
+                .glassEffect(.regular.tint(.accentColor.opacity(0.35)), in: .rect(cornerRadius: 28))
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity.combined(with: .scale(0.97)))
+    }
+}
+
+private struct Toast: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 18).padding(.vertical, 10)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.top, 12)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}

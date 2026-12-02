@@ -1,0 +1,73 @@
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Mneme icon"></p>
+
+# Mneme
+
+Mneme is a game library for macOS 26. It keeps your Mac games, your ROMs and the games your gaming PC streams through Sunshine in one window. Box art and descriptions come from TheGamesDB, and one click starts any game.
+
+![Library](docs/images/library.png)
+
+## Install
+
+```bash
+brew install --cask narqulie/tap/mneme
+```
+
+Mneme needs macOS 26 (Tahoe). It is ad-hoc signed and not notarized, so macOS blocks the first launch. Allow it once with `xattr -dr com.apple.quarantine /Applications/Mneme.app`, or with Open Anyway in System Settings > Privacy & Security. The zip on the [Releases](https://github.com/Narqulie/mneme/releases) page needs the same step.
+
+## What it does
+
+- **Mac games.** Drop `.app` bundles, executables or whole folders on the window, or use Add Games (⌘O). Mneme searches folders for apps and ROMs and skips loose helper binaries.
+- **ROMs.** The system comes from the file type (`.sfc`, `.gba`, `.z64` and others) or, for disc images and archives, from a folder named after the system (`PS1/Crash.cue`). Each system uses the first installed emulator: a standalone app such as Dolphin, DuckStation or mGBA, a RetroArch core, or OpenEmu. You can pick another one per system.
+- **Games streamed from Sunshine.** If [Moonlight](https://moonlight-stream.org) is paired with your PC, each time Mneme starts it reads the games Moonlight lists, with Sunshine's box art. Play opens the stream with `Moonlight stream <host> <game>`. A streamed game you remove stays removed.
+- **Box art and details.** Mneme looks titles up on [TheGamesDB](https://thegamesdb.net). It applies a match only when the title matches exactly on the right platform (Mac or PC for Mac and streamed games, the console for a ROM). When there is none, the game page lists the closest titles and you can apply one with a click. Wrong Game searches by hand, and Edit Details (⌘I) changes any field locally without touching the catalog.
+- **Finding things.** Favourites, Recently Played, Needs a Look (games with no match), one list per platform, a genre filter, sorting and a cover size slider.
+
+| Game page | ROM settings |
+| --- | --- |
+| ![Game page](docs/images/game.png) | ![ROM settings](docs/images/rom.png) |
+| **Close matches** | **Edit details** |
+| ![Close matches](docs/images/suggestions.png) | ![Edit details](docs/images/edit.png) |
+
+## Keyboard
+
+| Keys | Action |
+| --- | --- |
+| ⌘O | Add games |
+| ⌘↩ | Play the open game |
+| ⌘D | Add to or remove from Favourites |
+| ⌘I | Edit details |
+| ⌘⌫ | Remove from library (the file stays) |
+| ⇧⌘R | Match games again |
+
+## TheGamesDB key
+
+Box art and descriptions need a TheGamesDB API key. Request one on the [TheGamesDB forum](https://forums.thegamesdb.net), then paste it in Settings (⌘,). Mneme stores it in your Keychain. A public key allows a limited number of lookups per month. Mneme looks each game up once, stops before the allowance runs out and shows how many lookups are left.
+
+## Where things are kept
+
+Everything is in `~/Library/Application Support/Mneme`: `library.db` (your games, edits, favourites, launches), `catalog.db` (the TheGamesDB data Mneme has fetched) and `art/` (cached images). Removing a game from the library never deletes the game itself.
+
+## Build from source
+
+See [docs/design.md](docs/design.md) for how storage, matching and launching work.
+
+```bash
+swift test
+VERSION=0.1.0 scripts/bundle.sh   # builds dist/Mneme.app
+```
+
+You need Xcode 26 or later for the macOS 26 SDK and `actool`, which compiles the Icon Composer icon in `Resources/AppIcon.icon`. For development, `MNEME_HOME=<dir>` keeps the databases elsewhere and `MNEME_TGDB_KEY` supplies the key without the Keychain.
+
+Tagging `v1.2.3` runs [the release workflow](.github/workflows/release.yml), which tests, builds, attaches `Mneme-1.2.3.zip` to a GitHub release and updates the cask in [Narqulie/homebrew-tap](https://github.com/Narqulie/homebrew-tap).
+
+## Limits
+
+- Not notarized, so macOS blocks the first launch until you allow it (see Install).
+- Streaming goes through Moonlight (moonlight-qt). Mneme reads its paired hosts and starts streams with its command line. Moonlight Enhanced has no way to start a stream from another app, so Mneme does not use it.
+- Mneme records when you start a game, not how long you play.
+- You cannot bring a removed streamed game back from the app yet. Renaming a host in Moonlight adds its games again under the new name.
+- Mneme does not import Steam, GOG or Epic libraries yet.
+
+## License
+
+MIT. Game data and images come from TheGamesDB and belong to their owners.

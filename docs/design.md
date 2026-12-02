@@ -1,0 +1,64 @@
+# Mneme design notes
+
+How Mneme is put together, for anyone changing it.
+
+## Goals
+
+1. Adding a game takes one action: drop it on the window, or let Mneme find it (Moonlight hosts).
+2. Wrong metadata is worse than none. Mneme applies a catalog match automatically only when the title matches exactly on the right platform. Anything less is offered, not applied.
+3. User data and fetched data live in separate files, so a bad fetch cannot damage the library.
+4. The interface follows macOS 26: system sidebar, toolbar and sheets, Liquid Glass on controls only, not on content.
+
+## Storage
+
+All files are in `~/Library/Application Support/Mneme` (`MNEME_HOME` overrides it for development).
+
+| File | Holds | Written by |
+| --- | --- | --- |
+| `library.db` | Entries, their files, matches, local edits, favourites, launches, emulator choices, lookups, suggestions | The app |
+| `catalog.db` | Games, platforms, genres, companies and images fetched from TheGamesDB | Matching only; `library.db` attaches it read-only |
+| `art/<sha256>.<ext>` | Downloaded images, named by content hash | Matching |
+
+A match is one row (`match.entry_id → catalog game id`), so fixing a wrong match changes one row. Local edits are rows in `override` that win over catalog values field by field. Reset Edits deletes them.
+
+Schema changes are GRDB migrations in `LibraryDatabase.swift` and `CatalogDatabase.swift`. Don't edit an existing migration. Add a new one.
+
+## Entries and platforms
+
+Every entry has one file with a kind: `app`, `executable`, `rom` or `stream`.
+
+- `platform` is nil for Mac apps and executables, a key from `GamePlatform.all` for ROMs, and `stream:<host>` for streamed games.
+- A ROM's platform comes from its extension, or for shared types (disc images, archives, `.md`, `.wad`) from the nearest folder named after a system. A ROM with no known system is added without one and stays unmatched until you choose a system.
+- Mneme reads streamed games from Moonlight's preferences (`com.moonlight-stream.Moonlight.plist`), which Moonlight fills when it talks to a Sunshine host. The stored path is `moonlight://<host uuid>/<app name>?host=<host name>`. Removing a streamed game records its path in `dismissed` so the next import skips it.
+
+## Matching
+
+`MetadataSync` looks up entries that have no match and no recorded lookup.
+
+1. Search TheGamesDB by title.
+2. Take an exact match after normalising (case, accents, punctuation, a leading "The", roman numerals) on the entry's platforms: Mac OS and PC for apps and streamed games, the system's listings for a ROM.
+3. With no match and an edition suffix ("Enhanced Edition", "Remastered"), search once more for the base title.
+4. If that also fails, record the miss and keep up to five similar titles (letter-pair similarity of 0.6 or more) as suggestions, shown on the game page.
+
+Lookups stop before the monthly allowance runs out. Match Games Again (⇧⌘R) clears recorded misses and retries them. Automatic matching never replaces a game picked by hand (`state = override`).
+
+## Launching
+
+`LaunchPlan.make` decides what Play does before anything runs, so a failure can say why:
+
+- Mac app or executable: open it.
+- ROM: the emulator chosen for its system if still installed, else the first installed one in `GamePlatform.emulators` (standalone app, RetroArch core, OpenEmu).
+- Streamed game: `Moonlight stream <host uuid> <app name>`.
+
+Processes get argument arrays, never a shell. Mneme records each launch in `session` for Recently Played.
+
+## Interface
+
+- `ContentView`: sidebar (library lists, then platforms when there is more than one), grid, game pages through a navigation stack.
+- `LibraryGrid`: featured banner, cover grid, genre filter bar in the bottom safe area.
+- `GameDetail`: hero art with `backgroundExtensionEffect`, one tinted control (Play), details on materials.
+- Every per-game action is also in the Game menu with a shortcut, driven by a focused value from the open game page.
+
+## Tests
+
+`swift test` runs the Core tests: database setup, scanning, platform detection, launch plans, Moonlight import, title matching and the sync against a stubbed TheGamesDB. The app target has no tests, so check it by running it.

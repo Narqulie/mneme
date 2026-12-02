@@ -1,0 +1,295 @@
+import AppKit
+import MnemeCore
+import SwiftUI
+
+/// Content layer: the hero art runs edge to edge, under the toolbar and (mirrored) under the
+/// sidebar. The glass layer is the toolbar plus one control on the art: Play.
+struct GameDetail: View {
+    let game: GameItem
+    let model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var picking = false
+    @State private var editing = false
+    @State private var confirmRemove = false
+    @State private var suggestions: [MatchCandidate] = []
+
+    private let heroHeight: CGFloat = 420
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                hero
+                stats
+                if !game.genres.isEmpty { tags }
+                if !suggestions.isEmpty { possibleMatches }
+                about
+                location
+            }
+            .padding(.bottom, 40)
+        }
+        .ignoresSafeArea(edges: .top)
+        .background(
+            LinearGradient(colors: [game.colors[1].opacity(0.35), .clear], startPoint: .top, endPoint: .center)
+                .ignoresSafeArea())
+        .navigationTitle(game.title)
+        .toolbar {
+            // One group: both act on this game. The system draws the shared glass.
+            ToolbarItemGroup {
+                Button(game.favourite ? "Remove from Favourites" : "Add to Favourites",
+                       systemImage: game.favourite ? "heart.fill" : "heart") { model.toggleFavourite(game) }
+                    .tint(game.favourite ? .pink : nil)
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Edit Details…", systemImage: "pencil") { editing = true }
+                    Button("Reset Edits", systemImage: "arrow.uturn.backward") { model.resetEdits(game) }
+                        .disabled(!game.edited)
+                    Divider()
+                    Button("Match Again", systemImage: "arrow.triangle.2.circlepath") { Task { await model.rematch(game) } }
+                    Button("Wrong Game…", systemImage: "magnifyingglass") { picking = true }
+                    Divider()
+                    if game.kind != "stream" {
+                        Button("Show in Finder", systemImage: "folder") { game.reveal() }
+                    }
+                    Button("Remove from Library…", systemImage: "trash", role: .destructive) { confirmRemove = true }
+                }
+            }
+        }
+        .focusedSceneValue(\.gameActions, GameActions(
+            favourite: game.favourite,
+            play: { Task { await model.play(game) } },
+            toggleFavourite: { model.toggleFavourite(game) },
+            edit: { editing = true }, wrongGame: { picking = true }, remove: { confirmRemove = true }))
+        // Reloads when the match changes, so the list goes away once a game is picked.
+        .task(id: "\(game.id)-\(game.matched)") { suggestions = game.matched ? [] : model.suggestions(for: game) }
+        .sheet(isPresented: $picking) { MatchPicker(game: game, model: model) }
+        .sheet(isPresented: $editing) { EditSheet(game: game, model: model) }
+        .confirmationDialog("Remove \(game.title) from your library?", isPresented: $confirmRemove,
+                            titleVisibility: .visible) {
+            Button("Remove from Library", role: .destructive) { dismiss(); model.remove(game) }
+        } message: {
+            Text("The app or file itself is not deleted. Your edits and playtime for it are.")
+        }
+    }
+
+    // MARK: Hero
+
+    private var hero: some View {
+        HeroArt(game: game, height: heroHeight)
+            // Only the art extends under the sidebar; overlays added after it stay in place.
+            .backgroundExtensionEffect()
+            .overlay(alignment: .bottom) {
+                HStack(alignment: .bottom, spacing: 22) {
+                    CoverThumb(game: game)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(game.title)
+                            .font(.system(size: 44, weight: .heavy, design: .rounded))
+                            .lineLimit(2).minimumScaleFactor(0.6)
+                        Text(subtitle).font(.title3.weight(.medium)).opacity(0.85)
+                    }
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.5), radius: 12, y: 2)
+                    Spacer(minLength: 16)
+                    // The page's one primary action: tinted glass, nothing else on the art is tinted.
+                    Button { Task { await model.play(game) } } label: {
+                        Label("Play", systemImage: "play.fill")
+                            .font(.title3.weight(.semibold)).padding(.horizontal, 14)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.extraLarge)
+                }
+                .padding(.horizontal, 28).padding(.bottom, 26)
+            }
+    }
+
+    private var subtitle: String {
+        [game.platform == nil ? nil : game.platformName, game.year.map(String.init), game.developer]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    // MARK: Content layer
+
+    private var stats: some View {
+        HStack(spacing: 14) {
+            StatTile(symbol: "calendar", label: "Released", value: game.year.map(String.init) ?? "Unknown")
+            StatTile(symbol: "hammer", label: "Developer", value: game.developer ?? "Unknown")
+            StatTile(symbol: "clock", label: "Last Played",
+                     value: game.lastPlayed?.formatted(.relative(presentation: .named)) ?? "Never")
+            StatTile(symbol: game.matched ? "checkmark.seal" : "questionmark.circle", label: "Catalog",
+                     value: game.matched ? (game.edited ? "Matched, edited" : "Matched") : "No match")
+        }
+        .padding(.horizontal, 28)
+    }
+
+    /// Genres are information here, not controls, so they get no glass.
+    private var tags: some View {
+        HStack(spacing: 8) {
+            ForEach(game.genres, id: \.self) { genre in
+                Text(genre)
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.fill.tertiary, in: .capsule)
+            }
+        }
+        .padding(.horizontal, 28)
+    }
+
+    /// Near misses from TheGamesDB: shown, never applied without a click.
+    private var possibleMatches: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Is It One of These?").font(.title2.bold())
+            Text("No exact match was found. These titles are close.").foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(suggestions) { candidate in
+                    HStack(spacing: 14) {
+                        AsyncImage(url: candidate.coverURL) { phase in
+                            if let image = phase.image { image.resizable().scaledToFill() } else { Color.secondary.opacity(0.15) }
+                        }
+                        .frame(width: 42, height: 56)
+                        .clipShape(.rect(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(candidate.game.gameTitle).font(.headline)
+                            Text([candidate.platform, candidate.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Use This") { Task { await model.choose(candidate, for: game) } }
+                    }
+                    .padding(.vertical, 8)
+                    if candidate.id != suggestions.last?.id { Divider() }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .background(.regularMaterial, in: .rect(cornerRadius: 20))
+        }
+        .padding(.horizontal, 28)
+    }
+
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("About").font(.title2.bold())
+            if game.summary.isEmpty {
+                Text(game.matched ? "No description." : "No catalog match yet. Use More > Wrong Game… to pick one.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(game.summary).foregroundStyle(.secondary).frame(maxWidth: 680, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 28)
+    }
+
+    /// Where the game lives and what starts it: a file, a ROM and its emulator, or a Sunshine host.
+    private var location: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(game.kind == "stream" ? "Streaming" : "Location").font(.title2.bold())
+            VStack(alignment: .leading, spacing: 14) {
+                if game.kind == "stream" {
+                    Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")
+                    if model.installed.app("Moonlight") == nil {
+                        Text("Install Moonlight (brew install --cask moonlight) and pair it with \(game.platformName) to play.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack {
+                        Text(game.path).font(.callout.monospaced()).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        Spacer()
+                        Button("Show in Finder", systemImage: "folder") { game.reveal() }
+                    }
+                }
+                if game.kind == "rom" { Divider(); romSystem }
+            }
+            .padding(16)
+            .background(.regularMaterial, in: .rect(cornerRadius: 20))
+        }
+        .padding(.horizontal, 28)
+    }
+
+    /// A ROM needs a system (to match and to pick an emulator) and an emulator for that system.
+    @ViewBuilder private var romSystem: some View {
+        let system = game.platform.flatMap(GamePlatform.named)
+        Picker("System", selection: Binding(get: { system }, set: { if let new = $0 { model.setPlatform(new, for: game) } })) {
+            if system == nil { Text("Choose…").tag(GamePlatform?.none) }
+            ForEach(GamePlatform.all) { Text($0.name).tag(Optional($0)) }
+        }
+        if let system {
+            let current = model.emulator(for: system)
+            Picker("Emulator", selection: Binding(get: { current }, set: { if let new = $0 { model.setEmulator(new, for: system) } })) {
+                if current == nil { Text("None installed").tag(Emulator?.none) }
+                ForEach(system.emulators, id: \.self) { emulator in
+                    let ready = model.installed.isAvailable(emulator)
+                    Text(ready ? emulator.name : "\(emulator.name), not installed").tag(Optional(emulator))
+                        .selectionDisabled(!ready)
+                }
+            }
+            Text("Used for every \(system.name) game.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+}
+
+/// Wide art for a game page or the featured banner: the hero image, else the cover filled and
+/// blurred, else the title colours. A dark scrim at the bottom keeps white text legible.
+struct HeroArt: View {
+    let game: GameItem
+    let height: CGFloat
+
+    var body: some View {
+        // Fixed frame first, art as an overlay: a wide image cannot widen the page.
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .overlay {
+                ZStack {
+                    LinearGradient(colors: game.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if let url = game.heroURL ?? game.coverURL {
+                        AsyncImage(url: url) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFill()
+                                    .blur(radius: game.heroURL == nil ? 40 : 0)
+                            }
+                        }
+                    }
+                    LinearGradient(stops: [.init(color: .clear, location: 0.35),
+                                           .init(color: .black.opacity(0.7), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .clipped()
+    }
+}
+
+private struct CoverThumb: View {
+    let game: GameItem
+
+    var body: some View {
+        Group {
+            if let cover = game.coverURL {
+                AsyncImage(url: cover) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { Color.black.opacity(0.2) }
+                }
+            } else {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: game.path)).resizable().scaledToFit().padding(12)
+            }
+        }
+        .frame(width: 138, height: 184)
+        .clipShape(.rect(cornerRadius: 14))
+        .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
+    }
+}
+
+private struct StatTile: View {
+    let symbol: String
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(value).font(.title3.weight(.semibold)).lineLimit(1)
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: .rect(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
+    }
+}

@@ -1,0 +1,310 @@
+import AppKit
+import GRDB
+import MnemeCore
+import SwiftUI
+
+/// What the interface shows for one game, from library.db.
+struct GameItem: Identifiable, Hashable {
+    var entryID: Int64
+    var id: Int64 { entryID }
+    var matched: Bool
+    var edited: Bool
+    var favourite: Bool
+    var lastPlayed: Date?
+    var title: String
+    var year: Int?
+    var genres: [String]
+    var summary: String
+    var path: String
+    var kind: String            // app | executable | rom | stream
+    var platform: String?       // nil for Mac apps; see GamePlatform
+    var developer: String?
+    var coverURL: URL?
+    var heroURL: URL?
+    var hue: Double
+
+    var colors: [Color] {
+        [Color(hue: hue, saturation: 0.75, brightness: 0.95),
+         Color(hue: (hue + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.8, brightness: 0.45)]
+    }
+
+    /// Stable across launches (String.hashValue is randomised per run).
+    static func hue(for title: String) -> Double {
+        Double(title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360
+    }
+
+    /// `art` maps a cached image's sha256 to its file, listed once per library update.
+    init(entry: LibraryEntry, art: [String: URL]) {
+        entryID = entry.id
+        matched = entry.isMatched
+        edited = entry.edited
+        favourite = entry.favourite
+        lastPlayed = entry.lastPlayed.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        title = entry.title
+        summary = entry.summary ?? ""
+        year = entry.year
+        genres = entry.genres?.components(separatedBy: ", ").filter { !$0.isEmpty } ?? []
+        developer = entry.developer
+        path = entry.path
+        kind = entry.kind
+        platform = entry.platform
+        coverURL = entry.coverSHA.flatMap { art[$0] } ?? entry.localCover.map { URL(fileURLWithPath: $0) }
+        heroURL = entry.heroSHA.flatMap { art[$0] }
+        hue = Self.hue(for: entry.title)
+    }
+
+    var platformName: String { GamePlatform.displayName(platform) }
+    /// False for a ROM whose system is not chosen yet: it belongs to no platform, not to Mac.
+    var placed: Bool { platform != nil || kind != "rom" }
+
+    /// The cache names files `<sha256>.<ext>`; the extension is not stored, so list the folder.
+    static func cachedArt() -> [String: URL] {
+        let directory = MnemePaths.art
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return Dictionary(names.map { (($0 as NSString).deletingPathExtension, directory.appendingPathComponent($0)) },
+                          uniquingKeysWith: { first, _ in first })
+    }
+
+    func reveal() {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+}
+
+@MainActor @Observable
+final class LibraryModel {
+    private(set) var items: [GameItem] = []
+    /// Emulator picked per platform key; platforms without a pick use the first installed one.
+    private(set) var emulators: [String: Emulator] = [:]
+    let installed = Installed.system
+    private(set) var syncStatus: String?
+    var notice: String?
+    var failure: String?
+    /// Add Games… file panel; the toolbar, empty state and File menu all open it.
+    var importing = false
+
+    private let pool: DatabasePool?
+    private let catalog: DatabasePool?
+    private var syncing = false
+    /// A sync was asked for while one ran; run once more so new or re-placed games are not left out.
+    private var syncAgain = false
+
+    init(pool: DatabasePool?, catalog: DatabasePool?) {
+        self.pool = pool
+        self.catalog = catalog
+    }
+
+    /// Keeps `items` in step with library.db for the life of the window.
+    func observe() async {
+        guard let pool else { return }
+        let stream = ValueObservation.tracking { db in
+            (try LibraryStore.entries(db), try LibraryStore.emulatorChoices(db))
+        }.values(in: pool)
+        do {
+            for try await (entries, choices) in stream {
+                let art = GameItem.cachedArt()
+                items = entries.map { GameItem(entry: $0, art: art) }
+                emulators = choices
+            }
+        } catch {
+            failure = String(describing: error)
+        }
+    }
+
+    func add(_ urls: [URL]) {
+        guard let pool else { return }
+        Task {
+            do {
+                let result = try await Task.detached { try LibraryStore.add(urls: urls, to: pool) }.value
+                flash(Self.describe(result))
+                if result.added > 0 { await syncMetadata() }
+            } catch {
+                failure = String(describing: error)
+            }
+        }
+    }
+
+    /// Brings in the games Moonlight lists for its paired Sunshine hosts. Silent when Moonlight is absent.
+    func importStreams() async {
+        guard let pool else { return }
+        do {
+            let result = try await Task.detached { try LibraryStore.importStreams(Moonlight.games(), into: pool) }.value
+            if result.added > 0 {
+                flash("Added \(result.added) streamed \(result.added == 1 ? "game" : "games") from Moonlight")
+            }
+            if result.added > 0 { await syncMetadata() }
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    /// Looks up games that have no catalog match yet. Without a key it does nothing and says why once.
+    func syncMetadata(retryMisses: Bool = false) async {
+        guard let pool, let catalog else { return }
+        guard !syncing else { syncAgain = true; return }
+        guard let key = Keychain.tgdbKey() else {
+            syncStatus = "Add your TheGamesDB key in Settings to fetch covers and descriptions."
+            return
+        }
+        syncing = true
+        defer {
+            syncing = false
+            if syncAgain { syncAgain = false; Task { await syncMetadata() } }
+        }
+        let sync = MetadataSync(service: TGDBClient(key: key), catalog: catalog, library: pool, artDirectory: MnemePaths.art)
+        do {
+            if retryMisses { try await sync.retryMisses() }
+            let report = try await sync.syncPending { [weak self] done, total in
+                Task { @MainActor in self?.syncStatus = done < total ? "Fetching metadata \(done + 1) of \(total)…" : nil }
+            }
+            syncStatus = report.stoppedEarly
+            if report.matched + report.noMatch > 0 {
+                flash("Matched \(report.matched), \(report.noMatch) not found"
+                    + (report.remainingAllowance.map { " · \($0) lookups left this month" } ?? ""))
+            }
+        } catch {
+            syncStatus = nil
+            failure = error.localizedDescription
+        }
+    }
+
+    // MARK: Per-game actions
+
+    private func makeSync() -> MetadataSync? {
+        guard let pool, let catalog else { return nil }
+        guard let key = Keychain.tgdbKey() else { failure = TGDBError.noKey.localizedDescription; return nil }
+        return MetadataSync(service: TGDBClient(key: key), catalog: catalog, library: pool, artDirectory: MnemePaths.art)
+    }
+
+    private func flash(_ text: String) {
+        notice = text
+        AccessibilityNotification.Announcement(text).post()
+        Task { try? await Task.sleep(for: .seconds(3)); if notice == text { notice = nil } }
+    }
+
+    private func run(_ work: () throws -> Void) {
+        do { try work() } catch { failure = error.localizedDescription }
+    }
+
+    func play(_ item: GameItem) async {
+        do {
+            let plan = try LaunchPlan.make(kind: item.kind, path: item.path, platform: item.platform,
+                                           chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
+            try await Launcher.run(plan)
+            if let pool { run { try LibraryStore.recordLaunch(entryID: item.entryID, in: pool) } }
+        } catch {
+            failure = "Can't launch \(item.title). \(error.localizedDescription)"
+        }
+    }
+
+    /// The emulator that will run this platform: the pick if installed, else the first installed one.
+    func emulator(for platform: GamePlatform) -> Emulator? {
+        installed.emulator(for: platform, chosen: emulators[platform.key])
+    }
+
+    func setEmulator(_ emulator: Emulator, for platform: GamePlatform) {
+        guard let pool else { return }
+        run { try LibraryStore.setEmulator(emulator, for: platform.key, in: pool) }
+    }
+
+    func setPlatform(_ platform: GamePlatform, for item: GameItem) {
+        guard let pool else { return }
+        run { try LibraryStore.setPlatform(platform.key, entryID: item.entryID, in: pool) }
+        Task { await syncMetadata() }
+    }
+
+    func toggleFavourite(_ item: GameItem) {
+        let id = item.entryID
+        guard let pool else { return }
+        run { try LibraryStore.setFavourite(!item.favourite, entryID: id, in: pool) }
+    }
+
+    func remove(_ item: GameItem) {
+        let id = item.entryID
+        guard let pool else { return }
+        run { try LibraryStore.remove(entryID: id, in: pool) }
+        flash("Removed \(item.title) from your library")
+    }
+
+    func saveEdits(_ changes: [EditableField: String?], for item: GameItem) {
+        let id = item.entryID
+        guard let pool else { return }
+        run { try LibraryStore.setEdits(changes, entryID: id, in: pool) }
+    }
+
+    func resetEdits(_ item: GameItem) {
+        let id = item.entryID
+        guard let pool else { return }
+        run { try LibraryStore.resetEdits(entryID: id, in: pool) }
+    }
+
+    func rematch(_ item: GameItem) async {
+        let id = item.entryID
+        guard item.placed else { flash("Choose a system for this game first"); return }
+        guard let sync = makeSync() else { return }
+        syncStatus = "Matching \(item.title)…"
+        defer { syncStatus = nil }
+        do {
+            switch try await sync.rematch(entryID: id) {
+            case .matched(let name): flash("Matched to \(name)")
+            case .noMatch: flash("No exact match found. Use Wrong Game… to pick one by hand")
+            case .keptManual: flash("You picked this game by hand, so it was left alone")
+            }
+        } catch { failure = error.localizedDescription }
+    }
+
+    /// Close listings kept from the search that found no exact match. Reading them costs no lookup.
+    func suggestions(for item: GameItem) -> [MatchCandidate] {
+        let id = item.entryID
+        guard let pool else { return [] }
+        return (try? MetadataSync.suggestions(for: id, in: pool)) ?? []
+    }
+
+    func candidates(for query: String, platform: String?) async throws -> [MatchCandidate] {
+        guard let sync = makeSync() else { throw TGDBError.noKey }
+        return try await sync.candidates(for: query, platform: platform)
+    }
+
+    func choose(_ candidate: MatchCandidate, for item: GameItem) async {
+        let id = item.entryID
+        guard let sync = makeSync() else { return }
+        syncStatus = "Applying \(candidate.game.gameTitle)…"
+        defer { syncStatus = nil }
+        do {
+            try await sync.choose(candidate, for: id)
+            flash("Matched to \(candidate.game.gameTitle)")
+        } catch { failure = error.localizedDescription }
+    }
+
+    static func describe(_ result: AddResult) -> String {
+        var parts: [String] = []
+        if result.added > 0 { parts.append("Added \(result.added) \(result.added == 1 ? "game" : "games")") }
+        if result.skipped > 0 { parts.append("\(result.skipped) already in your library") }
+        if result.ignored > 0 { parts.append("\(result.ignored) not a game Mneme can open") }
+        return parts.isEmpty ? "Nothing to add" : parts.joined(separator: ", ")
+    }
+}
+
+enum Launcher {
+    /// Carries out a plan from `LaunchPlan.make`. Apps start normally; a bare executable opens in
+    /// Terminal, which is what the system does for a Unix executable.
+    static func run(_ plan: LaunchPlan) async throws {
+        switch plan {
+        case .open(let url) where url.pathExtension == "app":
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        case .open(let url):
+            guard NSWorkspace.shared.open(url) else { throw Refused(path: url.path) }
+        case .openWith(let file, let app):
+            _ = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
+        case .run(let executable, let arguments):
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = arguments
+            try process.run()
+        }
+    }
+
+    struct Refused: LocalizedError {
+        let path: String
+        var errorDescription: String? { "macOS would not open \(path)." }
+    }
+}

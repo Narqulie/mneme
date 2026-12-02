@@ -1,0 +1,268 @@
+import Foundation
+import GRDB
+
+/// A game in the user's library as the UI needs it, with catalog metadata when matched.
+public struct LibraryEntry: Sendable, Hashable, Identifiable {
+    public let id: Int64
+    public let title: String
+    public let path: String
+    public let kind: String      // app | executable | rom | stream
+    public let addedAt: Int64
+    public let summary: String?
+    public let year: Int?
+    public let genres: String?
+    public let developer: String?
+    public let coverSHA: String?
+    public let heroSHA: String?
+    public let matchState: String?   // nil = no catalog match; auto | confirmed | override
+    public let edited: Bool          // has local field edits
+    public let favourite: Bool
+    public let lastPlayed: Int64?    // unix time of the most recent launch from Mneme
+    public let platform: String?     // nil: Mac app or executable; GamePlatform key; stream:<host>
+    public let localCover: String?   // file path of art that came with the game
+
+    public var isMatched: Bool { matchState != nil }
+}
+
+/// Fields a user can edit locally. Stored in `override`; a re-match or re-crawl never touches them.
+public enum EditableField: String, CaseIterable, Sendable {
+    case title, summary, year, genres, developer
+}
+
+/// Something found by dropping a file or folder.
+public struct Candidate: Sendable, Hashable {
+    public let url: URL
+    public let kind: String          // app | executable | rom
+    public let title: String
+    public var platform: String? = nil
+}
+
+public struct AddResult: Sendable, Equatable {
+    public var added = 0
+    public var skipped = 0   // already in the library
+    public var ignored = 0   // not an app, executable or ROM
+}
+
+public enum GameScanner {
+    /// Dropped `.app` bundles, executables and ROMs are taken as they are. A folder is scanned
+    /// recursively for `.app` bundles and ROMs whose system is known; loose executables are skipped
+    /// (that would sweep up every helper binary and script), and so are disc images and archives
+    /// outside a folder named after a system.
+    public static func candidates(in url: URL, fileManager: FileManager = .default) -> [Candidate] {
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return [] }
+
+        if url.pathExtension == "app" && isDirectory.boolValue {
+            return [Candidate(url: url, kind: "app", title: appTitle(url))]
+        }
+        if !isDirectory.boolValue {
+            if let platform = GamePlatform.detect(url) { return [rom(url, platform)] }
+            guard fileManager.isExecutableFile(atPath: url.path) else { return [] }
+            return [Candidate(url: url, kind: "executable", title: url.deletingPathExtension().lastPathComponent)]
+        }
+        let walker = fileManager.enumerator(
+            at: url, includingPropertiesForKeys: nil,
+            options: [.skipsPackageDescendants, .skipsHiddenFiles])
+        var found: [Candidate] = []
+        while let item = walker?.nextObject() as? URL {
+            if item.pathExtension == "app" {
+                found.append(Candidate(url: item, kind: "app", title: appTitle(item)))
+            } else if case .some(.some(let platform)) = GamePlatform.detect(item), !isDiscTrack(item) {
+                found.append(rom(item, platform))
+            }
+        }
+        return found
+    }
+
+    /// A .bin or .img next to a .cue or .gdi is one track of that disc, not a game of its own.
+    /// Known gap: an .m3u playlist and the discs it lists are still added separately.
+    static func isDiscTrack(_ file: URL) -> Bool {
+        guard ["bin", "img"].contains(file.pathExtension.lowercased()) else { return false }
+        let siblings = (try? FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)) ?? []
+        return siblings.contains { ["cue", "gdi"].contains(($0 as NSString).pathExtension.lowercased()) }
+    }
+
+    /// "Super Mario World (USA) [!].sfc" is shown as "Super Mario World" until a catalog match names it.
+    static func rom(_ file: URL, _ platform: GamePlatform?) -> Candidate {
+        let name = file.deletingPathExtension().lastPathComponent
+        let title = name.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return Candidate(url: file, kind: "rom", title: title.isEmpty ? name : title, platform: platform?.key)
+    }
+
+    static func appTitle(_ app: URL) -> String {
+        let info = Bundle(url: app)?.infoDictionary
+        let name = (info?["CFBundleDisplayName"] as? String) ?? (info?["CFBundleName"] as? String)
+        return name ?? app.deletingPathExtension().lastPathComponent
+    }
+}
+
+public enum LibraryStore {
+    public static func add(urls: [URL], to pool: DatabasePool) throws -> AddResult {
+        var result = AddResult()
+        let now = Int64(Date().timeIntervalSince1970)
+        // Scan before opening the write transaction: other writes (favourites, edits) wait on it.
+        let scanned = urls.map { GameScanner.candidates(in: $0) }
+        try pool.write { db in
+            for found in scanned {
+                if found.isEmpty { result.ignored += 1 }
+                for candidate in found {
+                    let path = candidate.url.standardizedFileURL.path
+                    let exists = try Bool.fetchOne(
+                        db, sql: "SELECT EXISTS(SELECT 1 FROM entry_file WHERE path = ?)", arguments: [path]) ?? false
+                    if exists { result.skipped += 1; continue }
+                    try insert(db, title: candidate.title, path: path, kind: candidate.kind,
+                               platform: candidate.platform, cover: nil, at: now)
+                    result.added += 1
+                }
+            }
+        }
+        return result
+    }
+
+    private static func insert(_ db: Database, title: String, path: String, kind: String, platform: String?,
+                               cover: String?, at time: Int64) throws {
+        try db.execute(sql: "INSERT INTO entry(title, added_at, platform, local_cover) VALUES (?, ?, ?, ?)",
+                       arguments: [title, time, platform, cover])
+        try db.execute(sql: "INSERT INTO entry_file(entry_id, path, kind) VALUES (?, ?, ?)",
+                       arguments: [db.lastInsertedRowID, path, kind])
+    }
+
+    /// Adds games Moonlight knows that are not in the library yet and were not removed by hand.
+    /// Existing entries keep their edits; only their box art is refreshed.
+    public static func importStreams(_ games: [StreamGame], into pool: DatabasePool) throws -> AddResult {
+        var result = AddResult()
+        let now = Int64(Date().timeIntervalSince1970)
+        try pool.write { db in
+            for game in games {
+                let address = game.address
+                if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ?)",
+                                     arguments: [address.path]) == true { continue }
+                if let id = try Int64.fetchOne(db, sql: "SELECT entry_id FROM entry_file WHERE path = ?",
+                                               arguments: [address.path]) {
+                    try db.execute(sql: "UPDATE entry SET local_cover = ? WHERE id = ?", arguments: [game.boxart?.path, id])
+                    result.skipped += 1
+                    continue
+                }
+                try insert(db, title: game.name, path: address.path, kind: "stream", platform: address.platform,
+                           cover: game.boxart?.path, at: now)
+                result.added += 1
+            }
+        }
+        return result
+    }
+
+    /// Sets the system of a ROM and forgets past lookups so it is matched again on that platform.
+    public static func setPlatform(_ key: String, entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE entry SET platform = ? WHERE id = ?", arguments: [key, entryID])
+            try db.execute(sql: "DELETE FROM lookup WHERE entry_id = ?", arguments: [entryID])
+            try db.execute(sql: "DELETE FROM suggestion WHERE entry_id = ?", arguments: [entryID])
+            try db.execute(sql: "DELETE FROM match WHERE entry_id = ? AND state != 'override'", arguments: [entryID])
+        }
+    }
+
+    /// The emulator picked for each platform. Platforms without a pick use the first installed emulator.
+    public static func emulatorChoices(_ db: Database) throws -> [String: Emulator] {
+        var out: [String: Emulator] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT platform, choice FROM emulator") {
+            if let emulator = try? JSONDecoder().decode(Emulator.self, from: Data((row["choice"] as String).utf8)) {
+                out[row["platform"]] = emulator
+            }
+        }
+        return out
+    }
+
+    public static func setEmulator(_ emulator: Emulator, for platform: String, in pool: DatabasePool) throws {
+        let json = String(decoding: try JSONEncoder().encode(emulator), as: UTF8.self)
+        try pool.write {
+            try $0.execute(sql: "INSERT OR REPLACE INTO emulator(platform, choice) VALUES (?, ?)", arguments: [platform, json])
+        }
+    }
+
+    /// Sets (non-nil) or clears (nil) local edits for one entry. Clearing returns the field to the catalog value.
+    public static func setEdits(_ changes: [EditableField: String?], entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write { db in
+            for (field, value) in changes {
+                if let value {
+                    try db.execute(sql: "INSERT OR REPLACE INTO override(entry_id, field, value) VALUES (?, ?, ?)",
+                                   arguments: [entryID, field.rawValue, value])
+                } else {
+                    try db.execute(sql: "DELETE FROM override WHERE entry_id = ? AND field = ?",
+                                   arguments: [entryID, field.rawValue])
+                }
+            }
+        }
+    }
+
+    public static func resetEdits(entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write { try $0.execute(sql: "DELETE FROM override WHERE entry_id = ?", arguments: [entryID]) }
+    }
+
+    public static func setFavourite(_ favourite: Bool, entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write { try $0.execute(sql: "UPDATE entry SET favourite = ? WHERE id = ?", arguments: [favourite, entryID]) }
+    }
+
+    /// Notes that the game was opened from Mneme. Only the start is known; how long it ran is not tracked yet.
+    public static func recordLaunch(entryID: Int64, at time: Date = Date(), in pool: DatabasePool) throws {
+        try pool.write {
+            try $0.execute(sql: "INSERT INTO session(entry_id, started_at) VALUES (?, ?)",
+                           arguments: [entryID, Int64(time.timeIntervalSince1970)])
+        }
+    }
+
+    /// Takes the game out of the library: its file entry, match, edits, lookups and launches
+    /// (all cascade). The app or file on disk is never touched, and the catalog cache stays for
+    /// the next time the game is added.
+    public static func remove(entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write { db in
+            // A streamed game would come back with the next Moonlight import; remember it was removed.
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO dismissed(path)
+                SELECT path FROM entry_file WHERE entry_id = ? AND kind = 'stream'
+                """, arguments: [entryID])
+            try db.execute(sql: "DELETE FROM entry WHERE id = ?", arguments: [entryID])
+        }
+    }
+
+    private static func edit(_ field: EditableField) -> String {
+        "(SELECT value FROM override o WHERE o.entry_id = e.id AND o.field = '\(field.rawValue)')"
+    }
+
+    public static func entries(_ db: Database) throws -> [LibraryEntry] {
+        try Row.fetchAll(db, sql: """
+            SELECT e.id, COALESCE(\(edit(.title)), g.name, e.title) AS title, f.path, f.kind, e.added_at,
+                   COALESCE(\(edit(.summary)), g.summary) AS summary,
+                   COALESCE(CAST(\(edit(.year)) AS INTEGER),
+                            CAST(strftime('%Y', g.first_release, 'unixepoch') AS INTEGER)) AS year,
+                   COALESCE(\(edit(.genres)),
+                            (SELECT group_concat(ge.name, ', ') FROM catalog.game_genre gg
+                               JOIN catalog.genre ge ON ge.id = gg.genre_id WHERE gg.game_id = g.id)) AS genres,
+                   COALESCE(\(edit(.developer)),
+                            (SELECT group_concat(c.name, ', ') FROM catalog.game_company gc
+                               JOIN catalog.company c ON c.id = gc.company_id
+                               WHERE gc.game_id = g.id AND gc.role = 'developer')) AS developer,
+                   (SELECT sha256 FROM catalog.art a WHERE a.game_id = g.id AND a.kind = 'cover'
+                      AND a.sha256 IS NOT NULL ORDER BY a.id LIMIT 1) AS cover,
+                   (SELECT sha256 FROM catalog.art a WHERE a.game_id = g.id AND a.kind = 'hero'
+                      AND a.sha256 IS NOT NULL ORDER BY a.id LIMIT 1) AS hero,
+                   m.state AS match_state,
+                   EXISTS(SELECT 1 FROM override o WHERE o.entry_id = e.id) AS edited,
+                   e.favourite,
+                   (SELECT MAX(s.started_at) FROM session s WHERE s.entry_id = e.id) AS last_played,
+                   e.platform, e.local_cover
+            FROM entry e
+            JOIN entry_file f ON f.entry_id = e.id
+            LEFT JOIN match m ON m.entry_id = e.id
+            LEFT JOIN catalog.game g ON g.id = m.catalog_game_id
+            ORDER BY title COLLATE NOCASE
+            """).map { row in
+            LibraryEntry(
+                id: row["id"], title: row["title"], path: row["path"], kind: row["kind"], addedAt: row["added_at"],
+                summary: row["summary"], year: row["year"], genres: row["genres"], developer: row["developer"],
+                coverSHA: row["cover"], heroSHA: row["hero"], matchState: row["match_state"], edited: row["edited"],
+                favourite: row["favourite"], lastPlayed: row["last_played"],
+                platform: row["platform"], localCover: row["local_cover"])
+        }
+    }
+}
