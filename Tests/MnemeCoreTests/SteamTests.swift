@@ -29,7 +29,8 @@ final class StubSteam: SteamService, @unchecked Sendable {
         steam.hits["Drill Core"] = [SteamHit(id: 9, name: "Drill Core Soundtrack"), SteamHit(id: 2821800, name: "Drill Core")]
         steam.games[2821800] = SteamGame(id: 2821800, name: "Drill Core", summary: "Dig.", released: 1_700_000_000,
                                          genres: ["Strategy"], developers: ["Hungry Couch"],
-                                         header: URL(string: "https://cdn.test/header.jpg"))
+                                         header: URL(string: "https://cdn.test/header.jpg"),
+                                         capsule: URL(string: "https://cdn.test/hash/library_capsule.jpg"))
         steam.missing = ["library_600x900.jpg"]   // a newer listing without the classic cover path
         let tgdb = StubService()
         let sync = MetadataSync(service: tgdb, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
@@ -38,7 +39,25 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(tgdb.searchCalls.isEmpty)                                    // no TheGamesDB allowance spent
         let entry = try #require(try entries(library).first)
         #expect(entry.summary == "Dig." && entry.genres == "Strategy" && entry.developer == "Hungry Couch")
-        #expect(entry.coverSHA == nil && entry.heroSHA != nil)              // hero from library_hero.jpg
+        #expect(entry.coverSHA != nil && entry.heroSHA != nil)              // cover from the capsule, hero from library_hero.jpg
+    }
+
+    @Test func coverlessSteamGamesGetTheCapsuleOnTheNextSync() async throws {
+        let (catalog, library, art) = try base.setUp()
+        try base.addEntry(library, "Moldwasher")
+        let steam = StubSteam()
+        steam.hits["Moldwasher"] = [SteamHit(id: 3688130, name: "Moldwasher")]
+        steam.games[3688130] = SteamGame(id: 3688130, name: "Moldwasher")
+        steam.missing = ["library_600x900.jpg"]
+        let first = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        #expect(try await first.syncPending().matched == 1)
+        #expect(try entries(library).first?.coverSHA == nil)
+
+        steam.games[3688130] = SteamGame(id: 3688130, name: "Moldwasher",
+                                         capsule: URL(string: "https://cdn.test/hash/library_capsule.jpg"))
+        let second = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        _ = try await second.syncPending()
+        #expect(try entries(library).first?.coverSHA != nil)
     }
 
     @Test func steamMissFallsBackToTheGamesDB_andROMsNeverAskSteam() async throws {

@@ -17,15 +17,16 @@ public struct SteamGame: Sendable, Equatable {
     public let genres: [String]
     public let developers: [String]
     public let header: URL?        // the store header, exact URL from the listing
+    public let capsule: URL?       // the portrait library capsule, exact URL (hashed path, for listings with no classic cover)
 
     public init(id: Int, name: String, summary: String? = nil, released: Int64? = nil, genres: [String] = [],
-                developers: [String] = [], header: URL? = nil) {
+                developers: [String] = [], header: URL? = nil, capsule: URL? = nil) {
         self.id = id; self.name = name; self.summary = summary; self.released = released; self.genres = genres
-        self.developers = developers; self.header = header
+        self.developers = developers; self.header = header; self.capsule = capsule
     }
 
     /// Library art at its classic CDN path. Newer listings keep some assets under hashed paths, so either
-    /// may be missing; a failed download is skipped.
+    /// may be missing; a failed download is skipped and `capsule` / `header` stand in.
     var cover: URL { Self.asset(id, "library_600x900.jpg") }
     var hero: URL { Self.asset(id, "library_hero.jpg") }
 
@@ -89,7 +90,23 @@ public struct SteamClient: SteamService {
             released: Self.parseDate((data["release_date"] as? [String: Any])?["date"] as? String),
             genres: names("genres"),
             developers: data["developers"] as? [String] ?? [],
-            header: (data["header_image"] as? String).flatMap(URL.init(string:)))
+            header: (data["header_image"] as? String).flatMap(URL.init(string:)),
+            capsule: await libraryCapsule(appID: appID))
+    }
+
+    /// New listings (Moldwasher, 2026) have no `library_600x900.jpg`; the store API lists the portrait
+    /// capsule under a hashed path. Best effort: nil when the call fails or the listing has none.
+    private func libraryCapsule(appID: Int) async -> URL? {
+        let input = #"{"ids":[{"appid":\#(appID)}],"context":{"country_code":"US"},"data_request":{"include_assets":true}}"#
+        var parts = URLComponents(string: "https://api.steampowered.com/IStoreBrowseService/GetItems/v1")!
+        parts.queryItems = [.init(name: "input_json", value: input)]
+        guard let url = parts.url, let json = try? await object(url),
+              let items = (json["response"] as? [String: Any])?["store_items"] as? [[String: Any]],
+              let assets = items.first?["assets"] as? [String: Any],
+              let format = assets["asset_url_format"] as? String, let file = assets["library_capsule"] as? String
+        else { return nil }
+        let path = format.replacingOccurrences(of: "${FILENAME}", with: file).components(separatedBy: "?")[0]
+        return URL(string: "https://shared.fastly.steamstatic.com/store_item_assets/\(path)")
     }
 
     public func download(_ url: URL) async throws -> Data {

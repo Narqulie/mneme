@@ -207,7 +207,40 @@ public actor MetadataSync {
         return (search, TitleMatcher.best(for: base, in: more.games, platforms: platforms))
     }
 
+    /// Steam games matched before the capsule fallback existed have no cover. Looked at once per launch.
+    private var coversBackfilled = false
+
+    private func backfillSteamCovers() async {
+        guard let steam, !coversBackfilled else { return }
+        coversBackfilled = true
+        let missing: [(id: Int64, steamID: Int)] = (try? await catalog.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT g.id, g.steam_id FROM game g WHERE g.steam_id IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM art a WHERE a.game_id = g.id AND a.kind = 'cover' AND a.sha256 IS NOT NULL)
+                """).map { ($0["id"], $0["steam_id"]) }
+        }) ?? []
+        guard !missing.isEmpty, (try? prepare()) != nil else { return }
+        for (gameID, steamID) in missing {
+            guard let game = try? await steam.details(appID: steamID) else { break }   // offline or rate limited
+            let urls = record(game).art.first { $0.kind == "cover" }?.urls ?? []
+            for url in urls {
+                guard let sha = try? await cache(url, source: "steam") else { continue }
+                try? await catalog.write { db in
+                    try db.execute(sql: "INSERT INTO art(game_id, kind, url, sha256) VALUES (?, 'cover', ?, ?)",
+                                   arguments: [gameID, url.absoluteString, sha])
+                }
+                // The library observation only fires on its own writes: touch the matches so the covers appear.
+                try? await library.write { db in
+                    try db.execute(sql: "UPDATE match SET confidence = confidence WHERE catalog_game_id = ?", arguments: [gameID])
+                }
+                break
+            }
+            try? await Task.sleep(for: pause)
+        }
+    }
+
     public func syncPending(progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> SyncReport {
+        await backfillSteamCovers()
         // A ROM whose system is not chosen yet waits: matching it against every platform would guess.
         // Without a TheGamesDB key ROMs wait too; only Steam is asked, and only about Mac and streamed games.
         let noKey = service == nil
@@ -321,7 +354,7 @@ public actor MetadataSync {
     private func record(_ game: SteamGame) -> CatalogRecord {
         CatalogRecord(source: "steam", sourceID: game.id, name: game.name, summary: game.summary, released: game.released,
                       genres: game.genres, developers: game.developers, platform: nil,
-                      art: [("cover", [game.cover]), ("hero", [game.hero] + [game.header].compactMap { $0 })])
+                      art: [("cover", [game.cover] + [game.capsule].compactMap { $0 }), ("hero", [game.hero] + [game.header].compactMap { $0 })])
     }
 
     private func save(_ record: CatalogRecord, entryID: Int64, state: String, method: String) async throws {
