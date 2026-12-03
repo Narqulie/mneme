@@ -7,12 +7,12 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            KeySection(name: "TheGamesDB", service: Keychain.tgdbService,
+            KeySection(name: "TheGamesDB", service: Keychain.tgdbService, current: Keychain.tgdbKey,
                        footer: "Mac and streamed games get covers and details from the Steam store, which needs no key. ROMs, and games Steam does not list, use thegamesdb.net. Its free key allows about 1,000 requests a month; each game is looked up once, which takes two or three.") {
                 Task { await model.syncMetadata(newKey: true) }
                 return "Saved. Matching your games now; ⇧⌘R retries the ones not found."
             }
-            KeySection(name: "SteamGridDB", service: Keychain.steamGridService,
+            KeySection(name: "SteamGridDB", service: Keychain.steamGridService, current: Keychain.steamGridKey,
                        footer: "Optional. With a free key from steamgriddb.com (Preferences > API), Change Art… can search community covers and banners. Only the title you search for is sent.") {
                 "Saved. Change Art… can search SteamGridDB now."
             }
@@ -45,6 +45,8 @@ struct SettingsView: View {
 private struct KeySection: View {
     let name: String
     let service: String
+    /// The key in use: the environment override in development, else the Keychain item.
+    let current: () -> String?
     let footer: String
     let saved: () -> String
     @State private var key = ""
@@ -64,13 +66,13 @@ private struct KeySection: View {
         } footer: {
             Text(footer)
         }
-        .onAppear { stored = Keychain.read(service: service) != nil }
+        .onAppear { stored = current() != nil }
     }
 
     private func store(_ value: String) {
         do {
             try Keychain.setKey(value, service: service)
-            stored = Keychain.read(service: service) != nil
+            stored = current() != nil
             message = value.isEmpty ? "Removed." : stored ? saved() : nil
         } catch { message = error.localizedDescription }
         key = ""

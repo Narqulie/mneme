@@ -35,7 +35,7 @@ public enum Keychain {
         guard status == errSecSuccess else { throw KeychainError.status(status) }
     }
 
-    public static func read(service: String) -> String? {
+    private static func read(service: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
