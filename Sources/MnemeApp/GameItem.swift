@@ -326,7 +326,7 @@ final class LibraryModel {
             let plan = try LaunchPlan.make(kind: item.kind, path: item.path, platform: item.platform,
                                            chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
             let app = try await Launcher.run(plan)
-            if item.kind == "stream", case .open = plan {
+            if item.kind == "stream", case .open(let target) = plan, target.isFileURL {
                 // Moonlight Enhanced opens on its host page but cannot be told the game; hand over the name
                 // Sunshine uses, which is what its search finds (the title here may be edited or from the catalog).
                 let name = StreamAddress(item.path)?.app ?? item.title

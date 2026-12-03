@@ -227,7 +227,9 @@ struct GameDetail: View {
                 if game.kind == "stream" {
                     if model.installed.moonlightEnhanced != nil {
                         Label("Streams from \(game.platformName) with Moonlight Enhanced", systemImage: "play.tv")
-                        Text("Play opens Moonlight Enhanced and copies the title for its search field.")
+                        Text(model.installed.opensScheme("moonlight-enhanced")
+                             ? "Play starts it in Moonlight Enhanced."
+                             : "Play opens Moonlight Enhanced and copies the title for its search field.")
                             .font(.callout).foregroundStyle(.secondary)
                     } else if model.installed.moonlightQt != nil {
                         Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")

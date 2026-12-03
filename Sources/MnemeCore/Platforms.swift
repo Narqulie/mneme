@@ -115,9 +115,13 @@ public struct Installed: Sendable {
     public var retroArchCores: URL
     /// Finds an app by bundle id wherever Launch Services knows it.
     public var byBundleID: @Sendable (String) -> URL?
+    /// Whether some app opens links with this scheme (Moonlight Enhanced builds with `moonlight-enhanced://`).
+    public var opensScheme: @Sendable (String) -> Bool
 
-    public init(applications: [URL], retroArchCores: URL, byBundleID: @escaping @Sendable (String) -> URL? = { _ in nil }) {
-        self.applications = applications; self.retroArchCores = retroArchCores; self.byBundleID = byBundleID
+    public init(applications: [URL], retroArchCores: URL, byBundleID: @escaping @Sendable (String) -> URL? = { _ in nil },
+                opensScheme: @escaping @Sendable (String) -> Bool = { _ in false }) {
+        self.applications = applications; self.retroArchCores = retroArchCores
+        self.byBundleID = byBundleID; self.opensScheme = opensScheme
     }
 
     public static var system: Installed {
@@ -127,6 +131,9 @@ public struct Installed: Sendable {
             retroArchCores: home.appendingPathComponent("Library/Application Support/RetroArch/cores"),
             byBundleID: { id in
                 (LSCopyApplicationURLsForBundleIdentifier(id as CFString, nil)?.takeRetainedValue() as? [URL])?.first
+            },
+            opensScheme: { scheme in
+                URL(string: "\(scheme)://x").flatMap { LSCopyDefaultApplicationURLForURL($0 as CFURL, .all, nil)?.takeRetainedValue() } != nil
             })
     }
 
@@ -183,9 +190,16 @@ public enum LaunchPlan: Equatable, Sendable {
                             installed: Installed) throws -> LaunchPlan {
         if kind == "stream" {
             guard let stream = StreamAddress(path) else { throw Failure.missingFile(path) }
-            // Moonlight Enhanced cannot be told which game to start, so it opens on its own home page
-            // (the host used last). moonlight-qt starts the game directly.
-            if let enhanced = installed.moonlightEnhanced { return .open(enhanced) }
+            // A Moonlight Enhanced that takes launch links starts the game itself. Older ones cannot be told which
+            // game to start, so they open on their own home page (the host used last). moonlight-qt starts it directly.
+            if let enhanced = installed.moonlightEnhanced {
+                var link = URLComponents()
+                link.scheme = "moonlight-enhanced"
+                link.host = "launch"
+                link.queryItems = [URLQueryItem(name: "host", value: stream.host), URLQueryItem(name: "app", value: stream.app)]
+                if installed.opensScheme("moonlight-enhanced"), let url = link.url { return .open(url) }
+                return .open(enhanced)
+            }
             guard let moonlight = installed.moonlightQt else { throw Failure.noMoonlight }
             return .launch(app: moonlight, arguments: ["stream", stream.host, stream.app])
         }

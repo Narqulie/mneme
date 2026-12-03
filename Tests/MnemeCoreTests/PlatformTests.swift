@@ -112,9 +112,11 @@ import Testing
         let path = StreamAddress(host: "ABCD", hostName: "GamingPC", app: "Teardown").path
         let apps = temp.appendingPathComponent("Applications")
         var registered: [String: URL] = [:]   // what Launch Services would find by bundle id
+        var launchLinks = false
         func plan() throws -> LaunchPlan {
-            let known = registered
-            let installed = Installed(applications: [apps], retroArchCores: temp, byBundleID: { known[$0] })
+            let known = registered, links = launchLinks
+            let installed = Installed(applications: [apps], retroArchCores: temp, byBundleID: { known[$0] },
+                                      opensScheme: { $0 == "moonlight-enhanced" && links })
             return try LaunchPlan.make(kind: "stream", path: path, platform: "stream:GamingPC", chosen: nil, installed: installed)
         }
         #expect(throws: LaunchPlan.Failure.noMoonlight) { try plan() }
@@ -124,6 +126,8 @@ import Testing
         #expect(try plan() == .launch(app: apps.appendingPathComponent("Moonlight.app"), arguments: ["stream", "ABCD", "Teardown"]))
         registered[Moonlight.enhancedBundleID] = URL(fileURLWithPath: "/Elsewhere/MoonlightEnhanced.app")
         #expect(try plan() == .open(URL(fileURLWithPath: "/Elsewhere/MoonlightEnhanced.app")))
+        launchLinks = true   // a Moonlight Enhanced that takes moonlight-enhanced://launch links
+        #expect(try plan() == .open(URL(string: "moonlight-enhanced://launch?host=ABCD&app=Teardown")!))
     }
 
     @Test func streamImportAddsOnce_followsAHostRename_andARemovedGameStaysRemoved() throws {
