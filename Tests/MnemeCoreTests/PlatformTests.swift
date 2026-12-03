@@ -101,7 +101,7 @@ import Testing
         let games = Moonlight.games(from: sources)
         #expect(games.map(\.name) == ["Cyberpunk 2077", "Teardown", "The Witcher 3: Wild Hunt"])
         #expect(games[0].boxart == enhancedArt && games[0].hostName == "Living Room")   // Enhanced wins
-        #expect(games[2].boxart == qtArt)
+        #expect(games[2].boxart == qtArt && games[2].hostName == "Living Room")   // one PC, one name
 
         let address = games[2].address
         #expect(StreamAddress(address.path)?.app == "The Witcher 3: Wild Hunt")   // survives the colon and spaces
@@ -132,10 +132,10 @@ import Testing
 
     @Test func streamImportAddsOnce_followsAHostRename_andARemovedGameStaysRemoved() throws {
         let pool = try library()
-        let games = [StreamGame(hostID: "ABCD", hostName: "GamingPC", appID: "1", name: "Teardown", boxart: nil),
-                     StreamGame(hostID: "ABCD", hostName: "GamingPC", appID: "2", name: "Desktop", boxart: nil)]
+        let games = [StreamGame(hostID: "ABCD", hostName: "GamingPC", name: "Teardown", boxart: nil),
+                     StreamGame(hostID: "ABCD", hostName: "GamingPC", name: "Desktop", boxart: nil)]
         #expect(try LibraryStore.importStreams(games, into: pool).added == 2)
-        let renamed = games.map { StreamGame(hostID: $0.hostID, hostName: "Den", appID: $0.appID, name: $0.name, boxart: nil) }
+        let renamed = games.map { StreamGame(hostID: $0.hostID, hostName: "Den", name: $0.name, boxart: nil) }
         #expect(try LibraryStore.importStreams(renamed, into: pool).added == 0)
         #expect(try pool.read { try LibraryStore.entries($0) }.allSatisfy { $0.platform == "stream:Den" })
 

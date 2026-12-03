@@ -66,8 +66,8 @@ import Testing
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-coll-\(UUID().uuidString)")
         _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
         let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
-        let streams = [StreamGame(hostID: "A", hostName: "PC", appID: "1", name: "Hades", boxart: nil),
-                       StreamGame(hostID: "A", hostName: "PC", appID: "2", name: "Celeste", boxart: nil)]
+        let streams = [StreamGame(hostID: "A", hostName: "PC", name: "Hades", boxart: nil),
+                       StreamGame(hostID: "A", hostName: "PC", name: "Celeste", boxart: nil)]
         _ = try LibraryStore.importStreams(streams, into: pool)
         let ids = try pool.read { try LibraryStore.entries($0) }.map(\.id)
 
@@ -91,7 +91,7 @@ import Testing
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-play-\(UUID().uuidString)")
         _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
         let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
-        _ = try LibraryStore.importStreams([StreamGame(hostID: "A", hostName: "PC", appID: "1", name: "Hades", boxart: nil)], into: pool)
+        _ = try LibraryStore.importStreams([StreamGame(hostID: "A", hostName: "PC", name: "Hades", boxart: nil)], into: pool)
         let id = try #require(try pool.read { try LibraryStore.entries($0) }.first).id
         let now = Date()
         let old = try LibraryStore.recordLaunch(entryID: id, at: now.addingTimeInterval(-30 * 86_400), in: pool)
@@ -159,7 +159,7 @@ import Testing
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-status-\(UUID().uuidString)")
         _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
         let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
-        let games = ["A", "B", "C"].enumerated().map { StreamGame(hostID: "H", hostName: "PC", appID: "\($0.offset)", name: $0.element, boxart: nil) }
+        let games = ["A", "B", "C"].enumerated().map { StreamGame(hostID: "H", hostName: "PC", name: $0.element, boxart: nil) }
         _ = try LibraryStore.importStreams(games, into: pool)
         let ids = Dictionary(uniqueKeysWithValues: try pool.read { try LibraryStore.entries($0) }.map { ($0.title, $0.id) })
 
@@ -180,7 +180,7 @@ import Testing
         let catalogURL = dir.appendingPathComponent("catalog.db")
         let catalog = try CatalogDatabase.openWriter(at: catalogURL)
         let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: catalogURL)
-        _ = try LibraryStore.importStreams([StreamGame(hostID: "H", hostName: "PC", appID: "1", name: "Hades", boxart: nil)], into: pool)
+        _ = try LibraryStore.importStreams([StreamGame(hostID: "H", hostName: "PC", name: "Hades", boxart: nil)], into: pool)
         let id = try #require(try pool.read { try LibraryStore.entries($0) }.first).id
         try catalog.write { db in
             try db.execute(sql: "INSERT INTO game(id, name) VALUES (7, 'Hades')")
