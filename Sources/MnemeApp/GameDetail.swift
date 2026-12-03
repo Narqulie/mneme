@@ -208,7 +208,8 @@ struct GameDetail: View {
     /// Where the game lives and what starts it: a file, a ROM and its emulator, or a Sunshine host.
     private var location: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(game.kind == "stream" ? "Streaming" : game.kind == "steam" ? "Steam" : "Location").font(.title2.bold())
+            Text(game.kind == "stream" ? "Streaming" : game.kind == "steam" ? "Steam" : game.kind == "heroic" ? "Heroic" : "Location")
+                .font(.title2.bold())
             VStack(alignment: .leading, spacing: 14) {
                 if game.kind == "stream", let host = model.host(for: game.platform) {
                     let online = model.hostOnline[host.platform]
@@ -235,6 +236,11 @@ struct GameDetail: View {
                         Text("Install Moonlight Enhanced or Moonlight and pair it with \(game.platformName) to play.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
+                } else if game.kind == "heroic" {
+                    Label(game.path.contains("/gog/") ? "Installed from GOG with Heroic" : "Installed from Epic with Heroic",
+                          systemImage: "arrow.down.app")
+                    Text("Play asks Heroic to start it. Play time is not counted for these.")
+                        .font(.callout).foregroundStyle(.secondary)
                 } else if game.kind == "steam" {
                     Label("Installed with Steam", systemImage: "arrow.down.app")
                     Text("Play asks Steam to start it, with the Steam overlay and cloud saves. Play time is not counted for these.")

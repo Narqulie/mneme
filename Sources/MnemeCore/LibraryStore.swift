@@ -7,7 +7,7 @@ public struct LibraryEntry: Sendable, Hashable, Identifiable {
     public let id: Int64
     public let title: String
     public let path: String
-    public let kind: String      // app | executable | rom | stream | steam
+    public let kind: String      // app | executable | rom | stream | steam | heroic
     public let addedAt: Int64
     public let summary: String?
     public let year: Int?
@@ -28,6 +28,8 @@ public struct LibraryEntry: Sendable, Hashable, Identifiable {
     public let localCover: String?   // file path of art that came with the game
 
     public var isMatched: Bool { matchState != nil }
+    /// An app or file on this Mac, as opposed to a game a launcher or a stream starts by link.
+    public var isFile: Bool { ["app", "executable", "rom"].contains(kind) }
 }
 
 /// Fields a user can edit locally. Stored in `override`; a re-match or re-crawl never touches them.
@@ -234,6 +236,18 @@ public enum LibraryStore {
     /// Adds games installed through the Steam client. A game whose app was already added by hand
     /// (a path inside its install folder) is left as it is, and a removed one stays removed.
     public static func importSteam(_ games: [InstalledSteamGame], into pool: DatabasePool) throws -> AddResult {
+        try importLaunched(games.map { ($0.name, $0.path, $0.folder) }, kind: "steam", into: pool)
+    }
+
+    /// Adds GOG and Epic games installed through Heroic, the same way as Steam games.
+    public static func importHeroic(_ games: [InstalledHeroicGame], into pool: DatabasePool) throws -> AddResult {
+        try importLaunched(games.map { ($0.title, $0.path, $0.folder) }, kind: "heroic", into: pool)
+    }
+
+    /// Games a launcher starts by link (`steam://`, `heroic://`). A game whose app was already added by hand
+    /// (a path inside its install folder) is left as it is, and a removed one stays removed.
+    private static func importLaunched(_ games: [(title: String, path: String, folder: URL)], kind: String,
+                                       into pool: DatabasePool) throws -> AddResult {
         var result = AddResult()
         let now = Int64(Date().timeIntervalSince1970)
         try pool.write { db in
@@ -246,7 +260,7 @@ public enum LibraryStore {
                     result.skipped += 1
                     continue
                 }
-                try insert(db, title: game.name, path: game.path, kind: "steam", platform: nil, cover: nil, at: now)
+                try insert(db, title: game.title, path: game.path, kind: kind, platform: nil, cover: nil, at: now)
                 result.added += 1
             }
         }

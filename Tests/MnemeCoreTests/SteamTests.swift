@@ -224,3 +224,34 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(LibraryStore.pick("ゼルダ", in: games) == nil)
     }
 }
+
+@Suite struct HeroicTests {
+    @Test func gogAndEpicGamesComeFromHeroicsLists_withoutDLC() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-heroic-\(UUID().uuidString)")
+        func write(_ path: String, _ object: Any) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: object).write(to: url)
+        }
+        try write("gog_store/installed.json", ["installed": [
+            ["appName": "1207658930", "install_path": "/Users/x/Games/Heroic/The Witcher", "platform": "osx", "is_dlc": false],
+            ["appName": "999", "install_path": "/Users/x/Games/Heroic/DLC", "is_dlc": true],
+            ["appName": "42", "install_path": "/Users/x/Games/Heroic/Unknown Title", "is_dlc": false]]])
+        try write("store_cache/gog_library.json", ["games": [["app_name": "1207658930", "title": "The Witcher: Enhanced Edition", "runner": "gog"]]])
+        try write("legendaryConfig/legendary/installed.json", [
+            "Quail": ["app_name": "Quail", "title": "Hades", "install_path": "/Users/x/Games/Heroic/Hades", "is_dlc": false, "platform": "Mac"]])
+
+        let games = HeroicLibrary.installed(root: root)
+        #expect(games.map(\.title) == ["Hades", "The Witcher: Enhanced Edition", "Unknown Title"])
+        #expect(games[0].path == "heroic://launch/legendary/Quail" && games[1].path == "heroic://launch/gog/1207658930")
+        #expect(try LaunchPlan.make(kind: "heroic", path: games[0].path, platform: nil, chosen: nil,
+                                    installed: Installed(applications: [], retroArchCores: root)) == .open(URL(string: games[0].path)!))
+
+        let dir = root.appendingPathComponent("db")
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        #expect(try LibraryStore.importHeroic(games, into: pool).added == 3)
+        #expect(try LibraryStore.importHeroic(games, into: pool).added == 0)
+        #expect(HeroicLibrary.installed(root: root.appendingPathComponent("nothing")).isEmpty)
+    }
+}

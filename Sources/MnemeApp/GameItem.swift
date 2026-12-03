@@ -21,7 +21,7 @@ struct GameItem: Identifiable, Hashable, Sendable {
     var genres: [String]
     var summary: String
     var path: String
-    var kind: String            // app | executable | rom | stream | steam
+    var kind: String            // app | executable | rom | stream | steam | heroic
     var platform: String?       // nil for Mac apps; see GamePlatform
     var developer: String?
     var coverURL: URL?
@@ -60,7 +60,8 @@ struct GameItem: Identifiable, Hashable, Sendable {
         path = entry.path
         kind = entry.kind
         platform = entry.platform
-        missing = entry.kind != "stream" && entry.kind != "steam" && !FileManager.default.fileExists(atPath: entry.path)
+        isFile = entry.isFile
+        missing = entry.isFile && !FileManager.default.fileExists(atPath: entry.path)
         coverURL = entry.coverSHA.flatMap { art[$0] } ?? entry.localCover.map { URL(fileURLWithPath: $0) }
         heroURL = entry.heroSHA.flatMap { art[$0] }
         hue = Self.hue(for: entry.title)
@@ -70,7 +71,7 @@ struct GameItem: Identifiable, Hashable, Sendable {
     /// False for a ROM whose system is not chosen yet: it belongs to no platform, not to Mac.
     var placed: Bool { platform != nil || kind != "rom" }
     /// A file on this Mac (not a stream or a Steam game), so Show in Finder applies.
-    var isFile: Bool { kind != "stream" && kind != "steam" }
+    var isFile: Bool
 
     /// The cache names files `<sha256>.<ext>`; the extension is not stored, so list the folder.
     static func cachedArt() -> [String: URL] {
@@ -221,14 +222,16 @@ final class LibraryModel {
         Task { await refreshFiles() }
     }
 
-    /// Brings in games installed through the Steam client. Silent when Steam is absent.
+    /// Brings in games installed through Steam and through Heroic (GOG, Epic). Silent when neither is there.
     func importSteam() async {
         guard let pool else { return }
         do {
-            let result = try await Task.detached { try LibraryStore.importSteam(SteamLibrary.installed(), into: pool) }.value
-            if result.added > 0 {
-                flash("Added \(result.added) \(result.added == 1 ? "game" : "games") from Steam")
-            }
+            let (steam, heroic) = try await Task.detached {
+                (try LibraryStore.importSteam(SteamLibrary.installed(), into: pool),
+                 try LibraryStore.importHeroic(HeroicLibrary.installed(), into: pool))
+            }.value
+            if steam.added > 0 { flash("Added \(steam.added) \(steam.added == 1 ? "game" : "games") from Steam") }
+            if heroic.added > 0 { flash("Added \(heroic.added) \(heroic.added == 1 ? "game" : "games") from Heroic") }
         } catch {
             failure = error.localizedDescription
         }

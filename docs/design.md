@@ -25,12 +25,15 @@ Schema changes are GRDB migrations in `LibraryDatabase.swift` and `CatalogDataba
 
 ## Entries and platforms
 
-Every entry has one file with a kind: `app`, `executable`, `rom`, `stream` or `steam`.
+Every entry has one file with a kind: `app`, `executable`, `rom`, `stream`, `steam` or `heroic`.
 
 - `platform` is nil for Mac apps and executables, a key from `GamePlatform.all` for ROMs, and `stream:<host>` for streamed games.
 - A ROM's platform comes from its extension, or for shared types (disc images, archives, `.md`, `.wad`) from the nearest folder named after a system. A ROM with no known system is added without one and stays unmatched until you choose a system.
 - Mneme reads streamed games from the Moonlight clients, which fill their lists when they talk to a Sunshine host: Moonlight Enhanced's Core Data store (`~/Library/Application Support/Moonlight/Moonlight_macOS.sqlite`, tables `ZHOST` and `ZAPP`, read-only) and moonlight-qt's preferences (`com.moonlight-stream.Moonlight.plist`). A game both know is taken once, from Moonlight Enhanced. The stored path is `moonlight://<host uuid>/<app name>`; the host name lives only in `platform`, so a host rename updates it on the next import. Removing a game records its path in `dismissed`, so a Moonlight or Steam import, or a watched-folder rescan, skips it. Adding it again by hand clears that.
 - Steam games come from the Steam client's `steamapps/libraryfolders.vdf` and `appmanifest_<id>.acf` files (installed when `StateFlags` has bit 4). The path is `steam://rungameid/<id>`, and matching uses the app id directly. A game whose app was already added from its Steam folder is not added twice.
+- Heroic games come from `~/Library/Application Support/heroic`: GOG from `gog_store/installed.json` (titles from `store_cache/gog_library.json`), Epic from `legendaryConfig/legendary/installed.json`. DLC is skipped. The path is `heroic://launch/<gog|legendary>/<app name>` and matching goes by title.
+- Backlog status (`entry.status`, `status_at`) is Playing, Finished, Dropped or Wishlist. Play marks a game with no status, or on the wishlist, as Playing.
+- `custom_art` holds a cover or hero the user chose (a file or a SteamGridDB pick, stored in the art cache by sha256); it wins over catalog art.
 - Files carry a bookmark (written when added, backfilled at launch for older entries). At launch and when Mneme comes to the front, a missing app or file is looked up through its bookmark, so a move or rename on the same disk keeps the entry. Watched folders (`watch_folder`) are rescanned at the same times.
 - Streaming hosts come from both Moonlight clients, merged by UUID. Sunshine's `/serverinfo` on port 47989 answers without pairing, so any answer means the host is up. Wake sends a Wake-on-LAN packet to the MAC address the client recorded.
 
@@ -50,7 +53,7 @@ Catalog games carry the id of their source (`game.tgdb_id` or `game.steam_id`). 
 `LaunchPlan.make` decides what Play does before anything runs, so a failure can say why:
 
 - Mac app or executable: open it.
-- Steam game: open `steam://rungameid/<id>`; Steam starts it.
+- Steam or Heroic game: open its `steam://` or `heroic://` link; the launcher starts it.
 - ROM: the emulator chosen for its system if still installed, else the first installed one in `GamePlatform.emulators` (standalone app, RetroArch core, OpenEmu).
 - Streamed game: Moonlight Enhanced if installed. It has no URL scheme or command line, so Mneme opens it (it shows the host used last) and copies the title for its search field. Otherwise moonlight-qt: `Moonlight stream <host uuid> <app name>`.
 
