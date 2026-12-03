@@ -17,13 +17,14 @@ struct ArtPicker: View {
     @State private var error: String?
     @State private var importing = false
 
+    private let client: SteamGridDBClient?
+
     init(game: GameItem, model: LibraryModel) {
         self.game = game
         self.model = model
         _query = State(initialValue: game.title)
+        client = Keychain.steamGridKey().map { SteamGridDBClient(key: $0) }
     }
-
-    private var client: SteamGridDBClient? { Keychain.steamGridKey().map { SteamGridDBClient(key: $0) } }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -37,6 +38,10 @@ struct ArtPicker: View {
                 if game.customArt {
                     Button("Use Catalog Art", systemImage: "arrow.uturn.backward") { model.clearArt(game); dismiss() }
                 }
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if client == nil {
                 ContentUnavailableView("Drop an image here or choose a file", systemImage: "photo.on.rectangle",
@@ -55,7 +60,7 @@ struct ArtPicker: View {
         .frame(width: 720, height: 560)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first else { return false }
+            guard let url = urls.first, url.isFileURL else { return false }
             useFile(url)
             return true
         }
@@ -63,14 +68,13 @@ struct ArtPicker: View {
             if case .success(let url) = result { useFile(url) }
         }
         .onChange(of: kind) { if let chosen { Task { await load(chosen) } } }
-        .task { if client != nil { await search() } }
     }
 
     @ViewBuilder private var results: some View {
         if busy {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error {
-            ContentUnavailableView("SteamGridDB", systemImage: "exclamationmark.triangle", description: Text(error))
+        } else if chosen == nil, games.isEmpty {
+            ContentUnavailableView("Press Return to search SteamGridDB", systemImage: "magnifyingglass")
         } else if chosen == nil {
             List(games) { item in
                 Button { Task { await load(item) } } label: {
@@ -102,12 +106,9 @@ struct ArtPicker: View {
     }
 
     private func useFile(_ url: URL) {
-        guard let data = try? Data(contentsOf: url), NSImage(data: data) != nil else {
-            error = "That file is not an image."
-            return
+        Task {
+            if await model.setArt(from: url, kind: kind, game) { dismiss() } else { error = "That is not an image file." }
         }
-        model.setArt(data, ext: url.pathExtension, kind: kind, game)
-        dismiss()
     }
 
     private func search() async {
@@ -130,6 +131,7 @@ struct ArtPicker: View {
         defer { busy = false }
         do {
             let data = try await client.download(image.url)
+            guard NSImage(data: data) != nil else { error = "SteamGridDB sent something that is not an image."; return }
             model.setArt(data, ext: image.url.pathExtension, kind: kind, game)
             dismiss()
         } catch { self.error = error.localizedDescription }

@@ -37,7 +37,7 @@ public enum HeroicLibrary {
             guard let id = game["appName"] as? String, let path = game["install_path"] as? String,
                   (game["is_dlc"] as? Bool) != true else { return nil }
             let folder = URL(fileURLWithPath: path)
-            return InstalledHeroicGame(runner: "gog", appName: id, title: titles[id] ?? folder.lastPathComponent, folder: folder)
+            return InstalledHeroicGame(runner: "gog", appName: id, title: titles[id] ?? folder.deletingPathExtension().lastPathComponent, folder: folder)
         }
     }
 

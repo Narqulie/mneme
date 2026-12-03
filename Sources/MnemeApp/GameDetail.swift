@@ -89,9 +89,8 @@ struct GameDetail: View {
                     CoverThumb(game: game)
                         // Drop an image on the cover to use it.
                         .dropDestination(for: URL.self) { urls, _ in
-                            guard let url = urls.first, let data = try? Data(contentsOf: url), NSImage(data: data) != nil
-                            else { return false }
-                            model.setArt(data, ext: url.pathExtension, kind: .cover, game)
+                            guard let url = urls.first, url.isFileURL else { return false }
+                            Task { await model.setArt(from: url, kind: .cover, game) }
                             return true
                         }
                     VStack(alignment: .leading, spacing: 6) {

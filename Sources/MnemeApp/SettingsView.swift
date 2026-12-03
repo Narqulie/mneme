@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var choosingFolder = false
     @State private var gridKey = ""
     @State private var gridStored = Keychain.steamGridKey() != nil
+    @State private var gridMessage: String?
 
     var body: some View {
         Form {
@@ -28,16 +29,18 @@ struct SettingsView: View {
                 SecureField("API key", text: $gridKey, prompt: Text(gridStored ? "Saved in Keychain" : "Paste your key"))
                 HStack {
                     Button("Save to Keychain") {
-                        do { try Keychain.setSteamGridKey(gridKey); gridKey = ""; gridStored = true } catch { message = error.localizedDescription }
+                        do { try Keychain.setSteamGridKey(gridKey) } catch { gridMessage = error.localizedDescription }
+                        gridKey = ""; gridStored = Keychain.steamGridKey() != nil
                     }.disabled(gridKey.isEmpty)
                     if gridStored {
                         Button("Remove", role: .destructive) { try? Keychain.setSteamGridKey(""); gridStored = false }
                     }
                 }
+                if let gridMessage { Text(gridMessage).font(.callout).foregroundStyle(.secondary) }
             } header: {
                 Text("SteamGridDB")
             } footer: {
-                Text("Optional. With a free key from steamgriddb.com (Preferences > API), Change Art… shows community covers and banners to pick from. Nothing is fetched until you search.")
+                Text("Optional. With a free key from steamgriddb.com (Preferences > API), Change Art… can search community covers and banners. Only the title you search for is sent.")
             }
             Section {
                 ForEach(model.watched, id: \.self) { path in

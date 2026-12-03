@@ -58,7 +58,7 @@ Steam needs no key. ROMs, and games Steam doesn't list, need a TheGamesDB API ke
 
 ## What leaves your Mac
 
-Mneme sends the title of each game you add (including Sunshine entries and any app you add) to store.steampowered.com and, with a key, api.thegamesdb.net, and downloads images from their servers. While Mneme is in front it checks once a minute whether your streaming PC is on, by asking Sunshine at the addresses Moonlight saved for it, and it sends Wake-on-LAN when you ask or press Play on a sleeping PC. With a SteamGridDB key, the title you search for in Change Art… goes to steamgriddb.com. Nothing else is sent. It reads Moonlight Enhanced's and Moonlight's local game lists and the Steam client's app manifests and Heroic's installed-game lists, without changing them.
+Mneme sends the title of each game you add (including Sunshine entries and any app you add) to store.steampowered.com and, with a key, api.thegamesdb.net, and downloads images from their servers. While Mneme is in front it checks once a minute whether your streaming PC is on, by asking Sunshine at the addresses Moonlight saved for it, and it sends Wake-on-LAN when you ask or press Play on a sleeping PC. With a SteamGridDB key, a title you search for in Change Art… goes to steamgriddb.com. Nothing else is sent. It reads Moonlight Enhanced's and Moonlight's local game lists and the Steam client's app manifests and Heroic's installed-game lists, without changing them.
 
 ## Where things are kept
 

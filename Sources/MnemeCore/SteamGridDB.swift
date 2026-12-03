@@ -64,7 +64,7 @@ public struct SteamGridDBClient: Sendable {
     }
 
     private func get(_ path: String) async throws -> [[String: Any]] {
-        guard let url = URL(string: path, relativeTo: Self.base.appendingPathComponent("/")) else { throw SGDBError.badResponse }
+        guard let url = URL(string: Self.base.absoluteString + "/" + path) else { throw SGDBError.badResponse }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)

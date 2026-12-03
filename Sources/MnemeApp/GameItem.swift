@@ -2,6 +2,7 @@ import AppKit
 import GRDB
 import MnemeCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What the interface shows for one game, from library.db.
 struct GameItem: Identifiable, Hashable, Sendable {
@@ -230,8 +231,9 @@ final class LibraryModel {
                 (try LibraryStore.importSteam(SteamLibrary.installed(), into: pool),
                  try LibraryStore.importHeroic(HeroicLibrary.installed(), into: pool))
             }.value
-            if steam.added > 0 { flash("Added \(steam.added) \(steam.added == 1 ? "game" : "games") from Steam") }
-            if heroic.added > 0 { flash("Added \(heroic.added) \(heroic.added == 1 ? "game" : "games") from Heroic") }
+            let parts = [(steam.added, "Steam"), (heroic.added, "Heroic")].filter { $0.0 > 0 }
+                .map { "\($0.0) \($0.0 == 1 ? "game" : "games") from \($0.1)" }
+            if !parts.isEmpty { flash("Added " + parts.joined(separator: " and ")) }
         } catch {
             failure = error.localizedDescription
         }
@@ -387,6 +389,17 @@ final class LibraryModel {
     func setArt(_ data: Data, ext: String, kind: ArtKind, _ item: GameItem) {
         guard let pool else { return }
         run { try LibraryStore.setCustomArt(data, ext: ext, kind: kind, entryID: item.entryID, artDirectory: MnemePaths.art, in: pool) }
+    }
+
+    /// Uses a dropped or chosen file as art. Only a local image file is read (not a web link, not a disc image),
+    /// and off the main thread. Returns false when it is not one.
+    @discardableResult
+    func setArt(from url: URL, kind: ArtKind, _ item: GameItem) async -> Bool {
+        guard url.isFileURL, UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true else { return false }
+        let data = await Task.detached { try? Data(contentsOf: url) }.value
+        guard let data, NSImage(data: data) != nil else { return false }
+        setArt(data, ext: url.pathExtension, kind: kind, item)
+        return true
     }
 
     func clearArt(_ item: GameItem) {

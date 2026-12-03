@@ -14,7 +14,7 @@ struct CouchMode: View {
     let model: LibraryModel
     let exit: () -> Void
 
-    @State private var shelf = 0
+    @State private var shelfName: String?   // by name: shelves come and go (Playing appears after the first Play)
     @State private var index = 0
     @FocusState private var focused: Bool
 
@@ -34,7 +34,8 @@ struct CouchMode: View {
         return out.filter { !$0.games.isEmpty }
     }
 
-    private var current: Shelf? { shelves.isEmpty ? nil : shelves[min(shelf, shelves.count - 1)] }
+    private var shelf: Int { shelves.firstIndex { $0.name == shelfName } ?? 0 }
+    private var current: Shelf? { shelves.isEmpty ? nil : shelves[shelf] }
     private var game: GameItem? {
         guard let games = current?.games, !games.isEmpty else { return nil }
         return games[min(index, games.count - 1)]
@@ -78,12 +79,12 @@ struct CouchMode: View {
 
     private func handle(_ input: CouchInput) {
         let count = current?.games.count ?? 0
-        let shown = min(shelf, max(shelves.count - 1, 0))   // a shelf can empty out (last favourite removed)
+        let shown = shelf
         switch input {
         case .left: index = max(0, min(index, count - 1) - 1)
         case .right: index = max(0, min(count - 1, index + 1))
-        case .up, .previousShelf: if shown > 0 { shelf = shown - 1; index = 0 }
-        case .down, .nextShelf: if shown < shelves.count - 1 { shelf = shown + 1; index = 0 }
+        case .up, .previousShelf: if shown > 0 { shelfName = shelves[shown - 1].name; index = 0 }
+        case .down, .nextShelf: if shown < shelves.count - 1 { shelfName = shelves[shown + 1].name; index = 0 }
         case .play: if let game { Task { await model.play(game) } }
         case .favourite: if let game { model.toggleFavourite(game) }
         case .back: exit()
@@ -121,7 +122,7 @@ struct CouchMode: View {
     private var shelfTabs: some View {
         HStack(spacing: 10) {
             ForEach(Array(shelves.enumerated()), id: \.offset) { offset, item in
-                let lit = offset == min(shelf, shelves.count - 1)
+                let lit = offset == shelf
                 Text(item.name)
                     .font(.title3.weight(lit ? .bold : .medium))
                     .padding(.horizontal, 16).padding(.vertical, 8)

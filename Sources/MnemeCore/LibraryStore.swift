@@ -253,10 +253,11 @@ public enum LibraryStore {
         try pool.write { db in
             for game in games {
                 let byHand = game.folder.path + "/"
+                // install_path can be the folder or, for a native GOG Mac game, the .app itself.
                 if try Bool.fetchOne(db, sql: """
-                    SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ?)
-                        OR EXISTS(SELECT 1 FROM entry_file WHERE path = ? OR instr(path, ?) = 1)
-                    """, arguments: [game.path, game.path, byHand]) == true {
+                    SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ? OR path = ? OR instr(path, ?) = 1)
+                        OR EXISTS(SELECT 1 FROM entry_file WHERE path = ? OR path = ? OR instr(path, ?) = 1)
+                    """, arguments: [game.path, game.folder.path, byHand, game.path, game.folder.path, byHand]) == true {
                     result.skipped += 1
                     continue
                 }
