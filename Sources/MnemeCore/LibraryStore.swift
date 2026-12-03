@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 
@@ -19,6 +20,7 @@ public struct LibraryEntry: Sendable, Hashable, Identifiable {
     public let favourite: Bool
     public var status: GameStatus? = nil
     public var statusAt: Int64? = nil    // when the status was set; for Finished, the finish date
+    public var customArt = false        // a cover or hero the user chose
     public let lastPlayed: Int64?    // unix time of the most recent launch from Mneme
     public var playSeconds: Int64 = 0     // all finished sessions
     public var weekSeconds: Int64 = 0     // finished sessions that started in the last 7 days
@@ -324,6 +326,24 @@ public enum LibraryStore {
         }
     }
 
+    /// Stores an image as the game's own cover or hero, in the shared art cache (`<sha256>.<ext>`).
+    public static func setCustomArt(_ data: Data, ext: String, kind: ArtKind, entryID: Int64,
+                                    artDirectory: URL, in pool: DatabasePool) throws {
+        try FileManager.default.createDirectory(at: artDirectory, withIntermediateDirectories: true)
+        let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let file = artDirectory.appendingPathComponent("\(sha).\(ext.isEmpty ? "png" : ext.lowercased())")
+        if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
+        try pool.write {
+            try $0.execute(sql: "INSERT OR REPLACE INTO custom_art(entry_id, kind, sha256) VALUES (?, ?, ?)",
+                           arguments: [entryID, kind.rawValue, sha])
+        }
+    }
+
+    /// Back to the catalog's art.
+    public static func clearCustomArt(entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write { try $0.execute(sql: "DELETE FROM custom_art WHERE entry_id = ?", arguments: [entryID]) }
+    }
+
     public static func setFavourite(_ favourite: Bool, entryID: Int64, in pool: DatabasePool) throws {
         try pool.write { try $0.execute(sql: "UPDATE entry SET favourite = ? WHERE id = ?", arguments: [favourite, entryID]) }
     }
@@ -380,10 +400,13 @@ public enum LibraryStore {
                             (SELECT group_concat(c.name, ', ') FROM catalog.game_company gc
                                JOIN catalog.company c ON c.id = gc.company_id
                                WHERE gc.game_id = g.id AND gc.role = 'developer')) AS developer,
-                   (SELECT sha256 FROM catalog.art a WHERE a.game_id = g.id AND a.kind = 'cover'
-                      AND a.sha256 IS NOT NULL ORDER BY a.id LIMIT 1) AS cover,
-                   (SELECT sha256 FROM catalog.art a WHERE a.game_id = g.id AND a.kind = 'hero'
-                      AND a.sha256 IS NOT NULL ORDER BY a.id LIMIT 1) AS hero,
+                   COALESCE((SELECT sha256 FROM custom_art c WHERE c.entry_id = e.id AND c.kind = 'cover'),
+                            (SELECT sha256 FROM catalog.art a WHERE a.game_id = g.id AND a.kind = 'cover'
+                               AND a.sha256 IS NOT NULL ORDER BY a.id LIMIT 1)) AS cover,
+                   COALESCE((SELECT sha256 FROM custom_art c WHERE c.entry_id = e.id AND c.kind = 'hero'),
+                            (SELECT sha256 FROM catalog.art a WHERE a.game_id = g.id AND a.kind = 'hero'
+                               AND a.sha256 IS NOT NULL ORDER BY a.id LIMIT 1)) AS hero,
+                   EXISTS(SELECT 1 FROM custom_art c WHERE c.entry_id = e.id) AS custom_art,
                    m.state AS match_state,
                    EXISTS(SELECT 1 FROM override o WHERE o.entry_id = e.id) AS edited,
                    e.favourite, e.status, e.status_at,
@@ -405,7 +428,7 @@ public enum LibraryStore {
                 summary: row["summary"], year: row["year"], genres: row["genres"], developer: row["developer"],
                 coverSHA: row["cover"], heroSHA: row["hero"], matchState: row["match_state"], edited: row["edited"],
                 favourite: row["favourite"], status: (row["status"] as String?).flatMap(GameStatus.init(rawValue:)),
-                statusAt: row["status_at"], lastPlayed: row["last_played"],
+                statusAt: row["status_at"], customArt: row["custom_art"], lastPlayed: row["last_played"],
                 playSeconds: row["play_seconds"], weekSeconds: row["week_seconds"],
                 platform: row["platform"], localCover: row["local_cover"])
         }

@@ -9,6 +9,7 @@ struct GameDetail: View {
     let model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @State private var picking = false
+    @State private var changingArt = false
     @State private var editing = false
     @State private var confirmRemove = false
     @State private var suggestions: [MatchCandidate] = []
@@ -40,6 +41,7 @@ struct GameDetail: View {
                     .tint(game.favourite ? .pink : nil)
                 Menu("More", systemImage: "ellipsis") {
                     Button("Edit Details…", systemImage: "pencil") { editing = true }
+                    Button("Change Art…", systemImage: "photo") { changingArt = true }
                     StatusMenu(game: game, model: model)
                     CollectionMenu(game: game, model: model)
                     Divider()
@@ -66,6 +68,7 @@ struct GameDetail: View {
         // Reloads when the match changes, so the list goes away once a game is picked.
         .task(id: "\(game.id)-\(game.matched)") { suggestions = game.matched ? [] : model.suggestions(for: game) }
         .sheet(isPresented: $picking) { MatchPicker(game: game, model: model) }
+        .sheet(isPresented: $changingArt) { ArtPicker(game: game, model: model) }
         .sheet(isPresented: $editing) { EditSheet(game: game, model: model) }
         .confirmationDialog("Remove \(game.title) from your library?", isPresented: $confirmRemove,
                             titleVisibility: .visible) {
@@ -84,6 +87,13 @@ struct GameDetail: View {
             .overlay(alignment: .bottom) {
                 HStack(alignment: .bottom, spacing: 22) {
                     CoverThumb(game: game)
+                        // Drop an image on the cover to use it.
+                        .dropDestination(for: URL.self) { urls, _ in
+                            guard let url = urls.first, let data = try? Data(contentsOf: url), NSImage(data: data) != nil
+                            else { return false }
+                            model.setArt(data, ext: url.pathExtension, kind: .cover, game)
+                            return true
+                        }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(game.title)
                             .font(.system(size: 44, weight: .heavy, design: .rounded))

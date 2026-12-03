@@ -173,3 +173,28 @@ import Testing
         #expect(try pool.read { try LibraryStore.entries($0) }.first { $0.title == "C" }?.statusAt == nil)
     }
 }
+
+@Suite struct CustomArtTests {
+    @Test func customArtWinsOverCatalogArt_untilCleared() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-art-\(UUID().uuidString)")
+        let catalogURL = dir.appendingPathComponent("catalog.db")
+        let catalog = try CatalogDatabase.openWriter(at: catalogURL)
+        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: catalogURL)
+        _ = try LibraryStore.importStreams([StreamGame(hostID: "H", hostName: "PC", appID: "1", name: "Hades", boxart: nil)], into: pool)
+        let id = try #require(try pool.read { try LibraryStore.entries($0) }.first).id
+        try catalog.write { db in
+            try db.execute(sql: "INSERT INTO game(id, name) VALUES (7, 'Hades')")
+            try db.execute(sql: "INSERT INTO art(game_id, kind, url, sha256) VALUES (7, 'cover', 'x', 'catalogsha')")
+        }
+        try pool.write { try $0.execute(sql: "INSERT INTO match(entry_id, catalog_game_id, confidence, state, method) VALUES (?, 7, 1, 'auto', 'title')", arguments: [id]) }
+        #expect(try pool.read { try LibraryStore.entries($0) }.first?.coverSHA == "catalogsha")
+
+        let art = dir.appendingPathComponent("art")
+        try LibraryStore.setCustomArt(Data("mine".utf8), ext: "PNG", kind: .cover, entryID: id, artDirectory: art, in: pool)
+        let entry = try #require(try pool.read { try LibraryStore.entries($0) }.first)
+        #expect(entry.coverSHA != "catalogsha" && entry.customArt)
+        #expect(FileManager.default.fileExists(atPath: art.appendingPathComponent("\(entry.coverSHA!).png").path))
+        try LibraryStore.clearCustomArt(entryID: id, in: pool)
+        #expect(try pool.read { try LibraryStore.entries($0) }.first?.coverSHA == "catalogsha")
+    }
+}

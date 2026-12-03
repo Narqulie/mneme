@@ -172,6 +172,15 @@ public enum LibraryDatabase {
                 table.add(column: "status_at", .integer)
             }
         }
+        schema.registerMigration("v11-custom-art") { db in
+            // Art the user chose (a file, or a SteamGridDB pick); it wins over catalog art.
+            try db.create(table: "custom_art") { table in
+                table.column("entry_id", .integer).notNull().references("entry", onDelete: .cascade)
+                table.column("kind", .text).notNull()      // cover | hero
+                table.column("sha256", .text).notNull()
+                table.primaryKey(["entry_id", "kind"])
+            }
+        }
         return schema
     }
 }

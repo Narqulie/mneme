@@ -5,6 +5,7 @@ import Security
 public enum Keychain {
     private static let account = "mneme"
     public static let tgdbService = "com.narqulie.mneme.tgdb"
+    public static let steamGridService = "com.narqulie.mneme.steamgriddb"
 
     /// `MNEME_TGDB_KEY` wins, so dev builds (whose ad-hoc signature changes on every build and
     /// re-triggers the Keychain prompt) can run without it.
@@ -13,11 +14,21 @@ public enum Keychain {
         return read(service: tgdbService)
     }
 
-    public static func setTGDBKey(_ key: String) throws {
+    public static func steamGridKey() -> String? {
+        if let env = ProcessInfo.processInfo.environment["MNEME_SGDB_KEY"], !env.isEmpty { return env }
+        return read(service: steamGridService)
+    }
+
+    public static func setSteamGridKey(_ key: String) throws { try write(key, service: steamGridService) }
+
+    public static func setTGDBKey(_ key: String) throws { try write(key, service: tgdbService) }
+
+    /// An empty key removes the stored one.
+    private static func write(_ key: String, service: String) throws {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let match: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: tgdbService,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(match as CFDictionary)

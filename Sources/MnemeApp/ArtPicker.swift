@@ -1,0 +1,137 @@
+import MnemeCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Change Art…: a file of your own, or a cover or hero from SteamGridDB.
+struct ArtPicker: View {
+    let game: GameItem
+    let model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var kind: ArtKind = .cover
+    @State private var query: String
+    @State private var games: [SGDBGame] = []
+    @State private var chosen: SGDBGame?
+    @State private var images: [SGDBImage] = []
+    @State private var busy = false
+    @State private var error: String?
+    @State private var importing = false
+
+    init(game: GameItem, model: LibraryModel) {
+        self.game = game
+        self.model = model
+        _query = State(initialValue: game.title)
+    }
+
+    private var client: SteamGridDBClient? { Keychain.steamGridKey().map { SteamGridDBClient(key: $0) } }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Picker("Art", selection: $kind) {
+                    ForEach(ArtKind.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                Spacer()
+                Button("Choose File…", systemImage: "photo") { importing = true }
+                if game.customArt {
+                    Button("Use Catalog Art", systemImage: "arrow.uturn.backward") { model.clearArt(game); dismiss() }
+                }
+            }
+            if client == nil {
+                ContentUnavailableView("Drop an image here or choose a file", systemImage: "photo.on.rectangle",
+                    description: Text("With a free SteamGridDB key in Settings you can also pick from community covers and banners."))
+                    .frame(maxHeight: .infinity)
+            } else {
+                HStack {
+                    TextField("Game title", text: $query).textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await search() } }
+                    Button("Search") { Task { await search() } }.disabled(query.isEmpty || busy)
+                }
+                results.frame(maxHeight: .infinity)
+            }
+        }
+        .padding(16)
+        .frame(width: 720, height: 560)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            useFile(url)
+            return true
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
+            if case .success(let url) = result { useFile(url) }
+        }
+        .onChange(of: kind) { if let chosen { Task { await load(chosen) } } }
+        .task { if client != nil { await search() } }
+    }
+
+    @ViewBuilder private var results: some View {
+        if busy {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let error {
+            ContentUnavailableView("SteamGridDB", systemImage: "exclamationmark.triangle", description: Text(error))
+        } else if chosen == nil {
+            List(games) { item in
+                Button { Task { await load(item) } } label: {
+                    HStack { Text(item.name).font(.headline); if let year = item.year { Text(String(year)).foregroundStyle(.secondary) } }
+                }
+                .buttonStyle(.plain)
+            }
+            .listStyle(.inset)
+        } else {
+            VStack(alignment: .leading) {
+                Button("Other games", systemImage: "chevron.left") { chosen = nil; images = [] }.buttonStyle(.borderless)
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: kind == .cover ? 120 : 300), spacing: 12)], spacing: 12) {
+                        ForEach(images) { image in
+                            Button { Task { await apply(image) } } label: {
+                                AsyncImage(url: image.thumb) { phase in
+                                    if let picture = phase.image { picture.resizable().scaledToFill() } else { Color.secondary.opacity(0.15) }
+                                }
+                                .aspectRatio(kind == .cover ? 2.0 / 3.0 : 1920.0 / 620.0, contentMode: .fit)
+                                .clipShape(.rect(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if images.isEmpty { Text("No \(kind.name.lowercased()) images for this game.").foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func useFile(_ url: URL) {
+        guard let data = try? Data(contentsOf: url), NSImage(data: data) != nil else {
+            error = "That file is not an image."
+            return
+        }
+        model.setArt(data, ext: url.pathExtension, kind: kind, game)
+        dismiss()
+    }
+
+    private func search() async {
+        guard let client else { return }
+        busy = true; error = nil; chosen = nil
+        defer { busy = false }
+        do { games = try await client.search(query) } catch { self.error = error.localizedDescription }
+    }
+
+    private func load(_ item: SGDBGame) async {
+        guard let client else { return }
+        busy = true; error = nil; chosen = item
+        defer { busy = false }
+        do { images = try await client.images(kind, gameID: item.id) } catch { self.error = error.localizedDescription }
+    }
+
+    private func apply(_ image: SGDBImage) async {
+        guard let client else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let data = try await client.download(image.url)
+            model.setArt(data, ext: image.url.pathExtension, kind: kind, game)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+}

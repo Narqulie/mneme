@@ -12,6 +12,7 @@ struct GameItem: Identifiable, Hashable, Sendable {
     var favourite: Bool
     var status: GameStatus?
     var statusDate: Date?
+    var customArt: Bool
     var lastPlayed: Date?
     var playTime: TimeInterval
     var weekTime: TimeInterval
@@ -47,6 +48,7 @@ struct GameItem: Identifiable, Hashable, Sendable {
         favourite = entry.favourite
         status = entry.status
         statusDate = entry.statusAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        customArt = entry.customArt
         lastPlayed = entry.lastPlayed.map { Date(timeIntervalSince1970: TimeInterval($0)) }
         playTime = TimeInterval(entry.playSeconds)
         weekTime = TimeInterval(entry.weekSeconds)
@@ -377,6 +379,16 @@ final class LibraryModel {
         guard let pool else { return }
         run { try LibraryStore.setPlatform(platform.key, entryID: item.entryID, in: pool) }
         Task { await syncMetadata() }
+    }
+
+    func setArt(_ data: Data, ext: String, kind: ArtKind, _ item: GameItem) {
+        guard let pool else { return }
+        run { try LibraryStore.setCustomArt(data, ext: ext, kind: kind, entryID: item.entryID, artDirectory: MnemePaths.art, in: pool) }
+    }
+
+    func clearArt(_ item: GameItem) {
+        guard let pool else { return }
+        run { try LibraryStore.clearCustomArt(entryID: item.entryID, in: pool) }
     }
 
     func setStatus(_ status: GameStatus?, _ item: GameItem) {

@@ -7,6 +7,8 @@ struct SettingsView: View {
     @State private var stored = Keychain.tgdbKey() != nil
     @State private var message: String?
     @State private var choosingFolder = false
+    @State private var gridKey = ""
+    @State private var gridStored = Keychain.steamGridKey() != nil
 
     var body: some View {
         Form {
@@ -21,6 +23,21 @@ struct SettingsView: View {
                 Text("TheGamesDB")
             } footer: {
                 Text("Mac and streamed games get covers and details from the Steam store, which needs no key. ROMs, and games Steam does not list, use thegamesdb.net. Its free key allows about 1,000 requests a month; each game is looked up once, which takes two or three.")
+            }
+            Section {
+                SecureField("API key", text: $gridKey, prompt: Text(gridStored ? "Saved in Keychain" : "Paste your key"))
+                HStack {
+                    Button("Save to Keychain") {
+                        do { try Keychain.setSteamGridKey(gridKey); gridKey = ""; gridStored = true } catch { message = error.localizedDescription }
+                    }.disabled(gridKey.isEmpty)
+                    if gridStored {
+                        Button("Remove", role: .destructive) { try? Keychain.setSteamGridKey(""); gridStored = false }
+                    }
+                }
+            } header: {
+                Text("SteamGridDB")
+            } footer: {
+                Text("Optional. With a free key from steamgriddb.com (Preferences > API), Change Art… shows community covers and banners to pick from. Nothing is fetched until you search.")
             }
             Section {
                 ForEach(model.watched, id: \.self) { path in
