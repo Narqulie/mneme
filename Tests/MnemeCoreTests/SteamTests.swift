@@ -253,5 +253,13 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(try LibraryStore.importHeroic(games, into: pool).added == 3)
         #expect(try LibraryStore.importHeroic(games, into: pool).added == 0)
         #expect(HeroicLibrary.installed(root: root.appendingPathComponent("nothing")).isEmpty)
+
+        // A native GOG Mac game: Heroic records the .app itself. Added by hand before, it is not added twice.
+        try write("gog_store/installed.json", ["installed": [["appName": "7", "install_path": root.appendingPathComponent("Celeste.app").path, "is_dlc": false]]])
+        let mac = HeroicLibrary.installed(root: root).filter { $0.appName == "7" }
+        #expect(mac.first?.title == "Celeste")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Celeste.app/Contents"), withIntermediateDirectories: true)
+        _ = try LibraryStore.add(urls: [root.appendingPathComponent("Celeste.app")], to: pool)
+        #expect(try LibraryStore.importHeroic(mac, into: pool).added == 0)
     }
 }

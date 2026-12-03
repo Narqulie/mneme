@@ -36,6 +36,32 @@ import Testing
         #expect(dismissed == ["moonlight://ABCD/Desktop"])
     }
 
+    @Test func aFilled04LibraryUpgradesWithEverythingKept() throws {
+        let dir = tempDir()
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        let queue = try DatabaseQueue(path: dir.appendingPathComponent("library.db").path)
+        try LibraryDatabase.migrator.migrate(queue, upTo: "v9-watch-folder")   // what 0.4.0 shipped
+        try queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO entry(id, title, added_at, favourite) VALUES (1, 'Hades', 0, 1);
+                INSERT INTO entry_file(entry_id, path, kind) VALUES (1, '/Applications/Hades.app', 'app');
+                INSERT INTO session(entry_id, started_at, ended_at) VALUES (1, 100, 3700);
+                INSERT INTO collection(id, name, created_at) VALUES (1, 'Short', 0);
+                INSERT INTO collection_entry(collection_id, entry_id) VALUES (1, 1);
+                INSERT INTO watch_folder(path) VALUES ('/Games');
+                """)
+        }
+        let catalogURI = dir.appendingPathComponent("catalog.db").absoluteString + "?mode=ro"
+        try queue.inDatabase { try $0.execute(sql: "ATTACH DATABASE ? AS catalog", arguments: [catalogURI]) }
+        try LibraryDatabase.migrator.migrate(queue)
+        let (entries, shelves, watched) = try queue.read { db in
+            (try LibraryStore.entries(db), try LibraryStore.collections(db), try LibraryStore.watchedFolders(db))
+        }
+        let hades = try #require(entries.first)
+        #expect(hades.favourite && hades.playSeconds == 3_600 && hades.status == nil && !hades.customArt)
+        #expect(shelves.first?.entries == [1] && watched == ["/Games"])
+    }
+
     @Test func libraryAttachesCatalogReadOnly() throws {
         let dir = tempDir()
         let catalogURL = dir.appendingPathComponent("catalog.db")
