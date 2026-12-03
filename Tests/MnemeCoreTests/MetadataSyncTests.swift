@@ -25,8 +25,7 @@ final class StubService: TGDBService, @unchecked Sendable {
     }
     func references() async throws -> TGDBReferences {
         referenceCalls += 1
-        return TGDBReferences(genres: [1: "Action", 2: "Adventure"], developers: [8346: "Supergiant Games"],
-                              publishers: [9: "Supergiant Games"])
+        return TGDBReferences(genres: [1: "Action", 2: "Adventure"], developers: [8346: "Supergiant Games"])
     }
     func download(_ url: URL) async throws -> Data { Data("img:\(url.lastPathComponent)".utf8) }
 }
@@ -53,7 +52,7 @@ final class StubService: TGDBService, @unchecked Sendable {
             games: [
                 .init(id: 78214, gameTitle: "Hades", releaseDate: "1985-01-01", platform: 40, overview: "", genres: [15]),
                 .init(id: 76482, gameTitle: "Hades", releaseDate: "2020-09-17", platform: 1,
-                      overview: "Defy the god of the dead.\r\nHack and slash.", developers: [8346], publishers: [9],
+                      overview: "Defy the god of the dead.\r\nHack and slash.", developers: [8346],
                       genres: [1, 2]),
             ],
             imageBase: "https://cdn.test/b/",

@@ -108,7 +108,7 @@ public enum CatalogDatabase {
             try db.create(index: "game_tgdb", on: "game", columns: ["tgdb_id"], unique: true)
             try db.alter(table: "platform") { $0.add(column: "tgdb_id", .integer) }
             try db.create(index: "platform_tgdb", on: "platform", columns: ["tgdb_id"], unique: true)
-            // Id -> name lists a source publishes (genres, developers, publishers), fetched once.
+            // Id -> name lists a source publishes (genres, developers), fetched once.
             try db.create(table: "source_ref") { table in
                 table.column("source", .text).notNull()
                 table.column("kind", .text).notNull()

@@ -16,13 +16,12 @@ public struct SteamGame: Sendable, Equatable {
     public let released: Int64?    // unix seconds
     public let genres: [String]
     public let developers: [String]
-    public let publishers: [String]
     public let header: URL?        // the store header, exact URL from the listing
 
     public init(id: Int, name: String, summary: String? = nil, released: Int64? = nil, genres: [String] = [],
-                developers: [String] = [], publishers: [String] = [], header: URL? = nil) {
+                developers: [String] = [], header: URL? = nil) {
         self.id = id; self.name = name; self.summary = summary; self.released = released; self.genres = genres
-        self.developers = developers; self.publishers = publishers; self.header = header
+        self.developers = developers; self.header = header
     }
 
     /// Library art at its classic CDN path. Newer listings keep some assets under hashed paths, so either
@@ -90,7 +89,6 @@ public struct SteamClient: SteamService {
             released: Self.parseDate((data["release_date"] as? [String: Any])?["date"] as? String),
             genres: names("genres"),
             developers: data["developers"] as? [String] ?? [],
-            publishers: data["publishers"] as? [String] ?? [],
             header: (data["header_image"] as? String).flatMap(URL.init(string:)))
     }
 

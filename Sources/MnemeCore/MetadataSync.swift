@@ -274,13 +274,12 @@ public actor MetadataSync {
             return out
         }
         if !(cached["genre"] ?? [:]).isEmpty {
-            return TGDBReferences(genres: cached["genre"] ?? [:], developers: cached["developer"] ?? [:],
-                                  publishers: cached["publisher"] ?? [:])
+            return TGDBReferences(genres: cached["genre"] ?? [:], developers: cached["developer"] ?? [:])
         }
         guard let service else { throw TGDBError.noKey }
         let fresh = try await service.references()
         try await catalog.write { db in
-            for (kind, names) in [("genre", fresh.genres), ("developer", fresh.developers), ("publisher", fresh.publishers)] {
+            for (kind, names) in [("genre", fresh.genres), ("developer", fresh.developers)] {
                 for (id, name) in names {
                     try db.execute(sql: "INSERT OR REPLACE INTO source_ref(source, kind, id, name) VALUES ('tgdb', ?, ?, ?)",
                                    arguments: [kind, id, name])
@@ -299,7 +298,6 @@ public actor MetadataSync {
         let released: Int64?
         let genres: [String]
         let developers: [String]
-        let publishers: [String]
         let platform: (id: Int, name: String)?   // TheGamesDB platform listing
         let art: [(kind: String, urls: [URL])]   // per kind, the first URL that downloads is kept
     }
@@ -315,7 +313,6 @@ public actor MetadataSync {
             released: Self.parseDate(game.releaseDate),
             genres: (game.genres ?? []).compactMap { references.genres[$0] },
             developers: (game.developers ?? []).compactMap { references.developers[$0] },
-            publishers: (game.publishers ?? []).compactMap { references.publishers[$0] },
             platform: search.platforms[game.platform].map { (game.platform, $0) },
             art: [("cover", [coverFile.flatMap { URL(string: search.imageBase + $0.filename) }].compactMap { $0 }),
                   ("hero", [hero.flatMap { URL(string: images.imageBase + $0.filename) }].compactMap { $0 })])
@@ -323,7 +320,7 @@ public actor MetadataSync {
 
     private func record(_ game: SteamGame) -> CatalogRecord {
         CatalogRecord(source: "steam", sourceID: game.id, name: game.name, summary: game.summary, released: game.released,
-                      genres: game.genres, developers: game.developers, publishers: game.publishers, platform: nil,
+                      genres: game.genres, developers: game.developers, platform: nil,
                       art: [("cover", [game.cover]), ("hero", [game.hero] + [game.header].compactMap { $0 })])
     }
 
@@ -355,14 +352,12 @@ public actor MetadataSync {
                     """, arguments: [id, name])
             }
             try db.execute(sql: "DELETE FROM game_company WHERE game_id = ?", arguments: [id])
-            for (role, names) in [("developer", record.developers), ("publisher", record.publishers)] {
-                for name in names {
-                    try db.execute(sql: "INSERT OR IGNORE INTO company(name) VALUES (?)", arguments: [name])
-                    try db.execute(sql: """
-                        INSERT OR IGNORE INTO game_company(game_id, company_id, role)
-                        SELECT ?, id, ? FROM company WHERE name = ?
-                        """, arguments: [id, role, name])
-                }
+            for name in record.developers {
+                try db.execute(sql: "INSERT OR IGNORE INTO company(name) VALUES (?)", arguments: [name])
+                try db.execute(sql: """
+                    INSERT OR IGNORE INTO game_company(game_id, company_id, role)
+                    SELECT ?, id, 'developer' FROM company WHERE name = ?
+                    """, arguments: [id, name])
             }
             if let platform = record.platform {
                 try db.execute(sql: """

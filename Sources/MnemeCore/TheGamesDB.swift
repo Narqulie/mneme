@@ -9,19 +9,17 @@ public struct TGDBGame: Codable, Sendable, Equatable {
     public let platform: Int
     public let overview: String?
     public let developers: [Int]?
-    public let publishers: [Int]?
     public let genres: [Int]?
 
     enum CodingKeys: String, CodingKey {
-        case id, platform, overview, developers, publishers, genres
+        case id, platform, overview, developers, genres
         case gameTitle = "game_title", releaseDate = "release_date"
     }
 
     public init(id: Int, gameTitle: String, releaseDate: String? = nil, platform: Int, overview: String? = nil,
-                developers: [Int]? = nil, publishers: [Int]? = nil, genres: [Int]? = nil) {
+                developers: [Int]? = nil, genres: [Int]? = nil) {
         self.id = id; self.gameTitle = gameTitle; self.releaseDate = releaseDate; self.platform = platform
-        self.overview = overview; self.developers = developers
-        self.publishers = publishers; self.genres = genres
+        self.overview = overview; self.developers = developers; self.genres = genres
     }
 }
 
@@ -55,9 +53,8 @@ public struct TGDBImages: Sendable {
 public struct TGDBReferences: Sendable {
     public var genres: [Int: String]
     public var developers: [Int: String]
-    public var publishers: [Int: String]
-    public init(genres: [Int: String], developers: [Int: String], publishers: [Int: String]) {
-        self.genres = genres; self.developers = developers; self.publishers = publishers
+    public init(genres: [Int: String], developers: [Int: String]) {
+        self.genres = genres; self.developers = developers
     }
 }
 
@@ -96,7 +93,7 @@ public struct TGDBClient: TGDBService {
     public init(key: String, session: URLSession = URLSession(configuration: .ephemeral)) { self.key = key; self.session = session }
 
     public func games(named name: String, platforms: Set<Int>?) async throws -> TGDBSearch {
-        var query = ["name": name, "fields": "overview,genres,publishers", "include": "boxart,platform"]
+        var query = ["name": name, "fields": "overview,genres", "include": "boxart,platform"]
         if let platforms, !platforms.isEmpty { query["filter[platform]"] = platforms.sorted().map(String.init).joined(separator: ",") }
         let json = try await get("/v1/Games/ByGameName", query)
         let games = ((json["data"] as? [String: Any])?["games"] as? [[String: Any]]) ?? []
@@ -128,8 +125,7 @@ public struct TGDBClient: TGDBService {
     public func references() async throws -> TGDBReferences {
         async let genres = names("/v1/Genres", "genres")
         async let developers = names("/v1/Developers", "developers")
-        async let publishers = names("/v1/Publishers", "publishers")
-        return try await TGDBReferences(genres: genres, developers: developers, publishers: publishers)
+        return try await TGDBReferences(genres: genres, developers: developers)
     }
 
     public func download(_ url: URL) async throws -> Data {
