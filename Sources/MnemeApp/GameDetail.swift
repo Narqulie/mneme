@@ -204,49 +204,62 @@ struct GameDetail: View {
         .padding(.horizontal, 28)
     }
 
+    private var locationTitle: String {
+        switch game.kind {
+        case .stream: "Streaming"
+        case .steam: "Steam"
+        case .heroic: "Heroic"
+        case .app, .executable, .rom: "Location"
+        }
+    }
+
+    /// The Sunshine host's state and Wake, then which Moonlight client Play uses.
+    @ViewBuilder private var streaming: some View {
+        if let host = model.host(for: game.platform) {
+            let online = model.hostOnline[host.platform]
+            HStack {
+                Label(online == true ? "\(host.name) is up" : online == false ? "\(host.name) is asleep or off" : "Checking \(host.name)…",
+                      systemImage: "power")
+                    .foregroundStyle(online == true ? Color.green : Color.secondary)
+                Spacer()
+                if online == false, host.mac != nil {
+                    Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
+                }
+            }
+            Divider()
+        }
+        if model.installed.moonlightEnhanced != nil {
+            Label("Streams from \(game.platformName) with Moonlight Enhanced", systemImage: "play.tv")
+            Text(model.installed.opensScheme("moonlight-enhanced")
+                 ? "Play starts it in Moonlight Enhanced."
+                 : "Play opens Moonlight Enhanced and copies the title for its search field.")
+                .font(.callout).foregroundStyle(.secondary)
+        } else if model.installed.moonlightQt != nil {
+            Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")
+        } else {
+            Label("Streams from \(game.platformName)", systemImage: "play.tv")
+            Text("Install Moonlight Enhanced or Moonlight and pair it with \(game.platformName) to play.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
     /// Where the game lives and what starts it: a file, a ROM and its emulator, or a Sunshine host.
     private var location: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(game.kind == "stream" ? "Streaming" : game.kind == "steam" ? "Steam" : game.kind == "heroic" ? "Heroic" : "Location")
-                .font(.title2.bold())
+            Text(locationTitle).font(.title2.bold())
             VStack(alignment: .leading, spacing: 14) {
-                if game.kind == "stream", let host = model.host(for: game.platform) {
-                    let online = model.hostOnline[host.platform]
-                    HStack {
-                        Label(online == true ? "\(host.name) is up" : online == false ? "\(host.name) is asleep or off" : "Checking \(host.name)…",
-                              systemImage: "power")
-                            .foregroundStyle(online == true ? Color.green : Color.secondary)
-                        Spacer()
-                        if online == false, host.mac != nil {
-                            Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
-                        }
-                    }
-                    Divider()
-                }
-                if game.kind == "stream" {
-                    if model.installed.moonlightEnhanced != nil {
-                        Label("Streams from \(game.platformName) with Moonlight Enhanced", systemImage: "play.tv")
-                        Text(model.installed.opensScheme("moonlight-enhanced")
-                             ? "Play starts it in Moonlight Enhanced."
-                             : "Play opens Moonlight Enhanced and copies the title for its search field.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    } else if model.installed.moonlightQt != nil {
-                        Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")
-                    } else {
-                        Label("Streams from \(game.platformName)", systemImage: "play.tv")
-                        Text("Install Moonlight Enhanced or Moonlight and pair it with \(game.platformName) to play.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                } else if game.kind == "heroic" {
+                switch game.kind {
+                case .stream: streaming
+                case .heroic:
                     Label(game.path.contains("/gog/") ? "Installed from GOG with Heroic" : "Installed from Epic with Heroic",
                           systemImage: "arrow.down.app")
                     Text("Play asks Heroic to start it. Play time is not counted for these.")
                         .font(.callout).foregroundStyle(.secondary)
-                } else if game.kind == "steam" {
+                case .steam:
                     Label("Installed with Steam", systemImage: "arrow.down.app")
                     Text("Play asks Steam to start it, with the Steam overlay and cloud saves. Play time is not counted for these.")
                         .font(.callout).foregroundStyle(.secondary)
-                } else {
+                case .app, .executable, .rom:
                     if game.missing {
                         Label("Not found here. Move it back or connect its disk; a move on the same disk is followed by itself.",
                               systemImage: "questionmark.folder")
@@ -259,7 +272,7 @@ struct GameDetail: View {
                         Button("Show in Finder", systemImage: "folder") { game.reveal() }
                     }
                 }
-                if game.kind == "rom" { Divider(); romSystem }
+                if game.kind == .rom { Divider(); romSystem }
             }
             .padding(16)
             .background(.regularMaterial, in: .rect(cornerRadius: 20))

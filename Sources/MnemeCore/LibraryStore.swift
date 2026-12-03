@@ -2,272 +2,12 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// A game in the user's library as the UI needs it, with catalog metadata when matched.
-public struct LibraryEntry: Sendable, Hashable, Identifiable {
-    public let id: Int64
-    public let title: String
-    public let path: String
-    public let kind: String      // app | executable | rom | stream | steam | heroic
-    public let addedAt: Int64
-    public let summary: String?
-    public let year: Int?
-    public let genres: String?
-    public let developer: String?
-    public let coverSHA: String?
-    public let heroSHA: String?
-    public let matchState: String?   // nil = no catalog match; auto | confirmed | override
-    public let edited: Bool          // has local field edits
-    public let favourite: Bool
-    public var status: GameStatus? = nil
-    public var statusAt: Int64? = nil    // when the status was set; for Finished, the finish date
-    public var customArt = false        // a cover or hero the user chose
-    public let lastPlayed: Int64?    // unix time of the most recent launch from Mneme
-    public var playSeconds: Int64 = 0     // all finished sessions
-    public var weekSeconds: Int64 = 0     // finished sessions that started in the last 7 days
-    public let platform: String?     // nil: Mac app or executable; GamePlatform key; stream:<host>
-    public let localCover: String?   // file path of art that came with the game
 
-    public var isMatched: Bool { matchState != nil }
-    /// An app or file on this Mac, as opposed to a game a launcher or a stream starts by link.
-    public var isFile: Bool { ["app", "executable", "rom"].contains(kind) }
-}
 
-/// Fields a user can edit locally. Stored in `override`; a re-match or re-crawl never touches them.
-public enum EditableField: String, CaseIterable, Sendable {
-    case title, summary, year, genres, developer
-}
 
-/// Something found by dropping a file or folder.
-public struct Candidate: Sendable, Hashable {
-    public let url: URL
-    public let kind: String          // app | executable | rom
-    public let title: String
-    public var platform: String? = nil
-}
 
-public struct AddResult: Sendable, Equatable {
-    public var added = 0
-    public var skipped = 0   // already in the library
-    public var ignored = 0   // not an app, executable or ROM
-}
-
-public enum GameScanner {
-    /// Dropped `.app` bundles, executables and ROMs are taken as they are. A folder is scanned
-    /// recursively for `.app` bundles and ROMs whose system is known; loose executables are skipped
-    /// (that would sweep up every helper binary and script), and so are disc images and archives
-    /// outside a folder named after a system.
-    public static func candidates(in url: URL, fileManager: FileManager = .default) -> [Candidate] {
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return [] }
-
-        if url.pathExtension == "app" && isDirectory.boolValue {
-            return [Candidate(url: url, kind: "app", title: appTitle(url))]
-        }
-        if !isDirectory.boolValue {
-            if let platform = GamePlatform.detect(url) { return [rom(url, platform)] }
-            guard fileManager.isExecutableFile(atPath: url.path) else { return [] }
-            return [Candidate(url: url, kind: "executable", title: url.deletingPathExtension().lastPathComponent)]
-        }
-        let walker = fileManager.enumerator(
-            at: url, includingPropertiesForKeys: nil,
-            options: [.skipsPackageDescendants, .skipsHiddenFiles])
-        var found: [Candidate] = []
-        while let item = walker?.nextObject() as? URL {
-            if item.pathExtension == "app" {
-                found.append(Candidate(url: item, kind: "app", title: appTitle(item)))
-            } else if case .some(.some(let platform)) = GamePlatform.detect(item), !isDiscTrack(item) {
-                found.append(rom(item, platform))
-            }
-        }
-        return found
-    }
-
-    /// A .bin or .img next to a .cue or .gdi is one track of that disc, not a game of its own.
-    /// Known gap: an .m3u playlist and the discs it lists are still added separately.
-    static func isDiscTrack(_ file: URL) -> Bool {
-        guard ["bin", "img"].contains(file.pathExtension.lowercased()) else { return false }
-        let siblings = (try? FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)) ?? []
-        return siblings.contains { ["cue", "gdi"].contains(($0 as NSString).pathExtension.lowercased()) }
-    }
-
-    /// "Super Mario World (USA) [!].sfc" is shown as "Super Mario World" until a catalog match names it.
-    static func rom(_ file: URL, _ platform: GamePlatform?) -> Candidate {
-        let name = file.deletingPathExtension().lastPathComponent
-        let title = name.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-        return Candidate(url: file, kind: "rom", title: title.isEmpty ? name : title, platform: platform?.key)
-    }
-
-    static func appTitle(_ app: URL) -> String {
-        let info = Bundle(url: app)?.infoDictionary
-        let name = (info?["CFBundleDisplayName"] as? String) ?? (info?["CFBundleName"] as? String)
-        return name ?? app.deletingPathExtension().lastPathComponent
-    }
-}
 
 public enum LibraryStore {
-    /// `fromWatch`: a rescan of a watched folder, which leaves out games removed by hand. Adding by hand
-    /// brings a removed game back.
-    public static func add(urls: [URL], to pool: DatabasePool, fromWatch: Bool = false) throws -> AddResult {
-        var result = AddResult()
-        let now = Int64(Date().timeIntervalSince1970)
-        // Scan before opening the write transaction: other writes (favourites, edits) wait on it.
-        let scanned = urls.map { GameScanner.candidates(in: $0) }
-        try pool.write { db in
-            for found in scanned {
-                if found.isEmpty { result.ignored += 1 }
-                for candidate in found {
-                    let path = candidate.url.standardizedFileURL.path
-                    let exists = try Bool.fetchOne(
-                        db, sql: "SELECT EXISTS(SELECT 1 FROM entry_file WHERE path = ?)", arguments: [path]) ?? false
-                    if exists { result.skipped += 1; continue }
-                    if fromWatch, try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ?)",
-                                                    arguments: [path]) == true { continue }
-                    try db.execute(sql: "DELETE FROM dismissed WHERE path = ?", arguments: [path])
-                    try insert(db, title: candidate.title, path: path, kind: candidate.kind,
-                               platform: candidate.platform, cover: nil, at: now,
-                               bookmark: try? candidate.url.bookmarkData())
-                    result.added += 1
-                }
-            }
-        }
-        return result
-    }
-
-    private static func insert(_ db: Database, title: String, path: String, kind: String, platform: String?,
-                               cover: String?, at time: Int64, bookmark: Data? = nil) throws {
-        try db.execute(sql: "INSERT INTO entry(title, added_at, platform, local_cover) VALUES (?, ?, ?, ?)",
-                       arguments: [title, time, platform, cover])
-        try db.execute(sql: "INSERT INTO entry_file(entry_id, path, kind, bookmark) VALUES (?, ?, ?, ?)",
-                       arguments: [db.lastInsertedRowID, path, kind, bookmark])
-    }
-
-    /// Follows games whose app or file moved or was renamed (a bookmark finds it on the same disk),
-    /// so favourites, edits and play time stay. Files without a bookmark get one while they are in place.
-    /// Returns how many were found at a new path.
-    @discardableResult
-    public static func relocateMoved(in pool: DatabasePool) throws -> Int {
-        let files = try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, path, bookmark FROM entry_file WHERE kind IN ('app', 'executable', 'rom')")
-                .map { (id: $0["id"] as Int64, path: $0["path"] as String, bookmark: $0["bookmark"] as Data?) }
-        }
-        var updates: [(id: Int64, path: String?, bookmark: Data)] = []
-        for file in files {
-            if FileManager.default.fileExists(atPath: file.path) {
-                if file.bookmark == nil, let mark = try? URL(fileURLWithPath: file.path).bookmarkData() {
-                    updates.append((file.id, nil, mark))
-                }
-                continue
-            }
-            guard let mark = file.bookmark else { continue }
-            var stale = false
-            guard let url = try? URL(resolvingBookmarkData: mark, options: [.withoutUI, .withoutMounting],
-                                     bookmarkDataIsStale: &stale),
-                  FileManager.default.fileExists(atPath: url.path),
-                  !url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) else { continue }
-            updates.append((file.id, url.standardizedFileURL.path, (try? url.bookmarkData()) ?? mark))
-        }
-        var moved = 0
-        try pool.write { db in
-            for update in updates {
-                if let path = update.path {
-                    // Another entry may already hold the new path (added again by hand); keep that one.
-                    guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM entry_file WHERE path = ?)",
-                                            arguments: [path]) == false else { continue }
-                    try db.execute(sql: "UPDATE entry_file SET path = ?, bookmark = ? WHERE id = ?",
-                                   arguments: [path, update.bookmark, update.id])
-                    moved += 1
-                } else {
-                    try db.execute(sql: "UPDATE entry_file SET bookmark = ? WHERE id = ?", arguments: [update.bookmark, update.id])
-                }
-            }
-        }
-        return moved
-    }
-
-    // MARK: Watched folders
-
-    public static func watchedFolders(_ db: Database) throws -> [String] {
-        try String.fetchAll(db, sql: "SELECT path FROM watch_folder ORDER BY path")
-    }
-
-    public static func setWatched(_ watched: Bool, folder: URL, in pool: DatabasePool) throws {
-        let path = folder.standardizedFileURL.path
-        try pool.write { db in
-            try db.execute(sql: watched ? "INSERT OR IGNORE INTO watch_folder(path) VALUES (?)"
-                                        : "DELETE FROM watch_folder WHERE path = ?", arguments: [path])
-        }
-    }
-
-    /// Adds what is new in the watched folders. Folders that are not there (an unplugged disk) are skipped.
-    public static func rescanWatched(in pool: DatabasePool) throws -> AddResult {
-        let folders = try pool.read { try watchedFolders($0) }
-            .filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
-        guard !folders.isEmpty else { return AddResult() }
-        return try add(urls: folders, to: pool, fromWatch: true)
-    }
-
-    /// Adds games Moonlight knows that are not in the library yet and were not removed by hand.
-    /// Existing entries keep their edits; only their box art is refreshed.
-    public static func importStreams(_ games: [StreamGame], into pool: DatabasePool) throws -> AddResult {
-        var result = AddResult()
-        let now = Int64(Date().timeIntervalSince1970)
-        try pool.write { db in
-            for game in games {
-                let address = game.address
-                if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ?)",
-                                     arguments: [address.path]) == true { continue }
-                if let id = try Int64.fetchOne(db, sql: "SELECT entry_id FROM entry_file WHERE path = ?",
-                                               arguments: [address.path]) {
-                    // Keeps the cover and the host's current name (a rename in Moonlight moves the games).
-                    try db.execute(sql: "UPDATE entry SET local_cover = ?, platform = ? WHERE id = ?",
-                                   arguments: [game.boxart?.path, address.platform, id])
-                    result.skipped += 1
-                    continue
-                }
-                try insert(db, title: game.name, path: address.path, kind: "stream", platform: address.platform,
-                           cover: game.boxart?.path, at: now)
-                result.added += 1
-            }
-        }
-        return result
-    }
-
-    /// Adds games installed through the Steam client. A game whose app was already added by hand
-    /// (a path inside its install folder) is left as it is, and a removed one stays removed.
-    public static func importSteam(_ games: [InstalledSteamGame], into pool: DatabasePool) throws -> AddResult {
-        try importLaunched(games.map { ($0.name, $0.path, $0.folder) }, kind: "steam", into: pool)
-    }
-
-    /// Adds GOG and Epic games installed through Heroic, the same way as Steam games.
-    public static func importHeroic(_ games: [InstalledHeroicGame], into pool: DatabasePool) throws -> AddResult {
-        try importLaunched(games.map { ($0.title, $0.path, $0.folder) }, kind: "heroic", into: pool)
-    }
-
-    /// Games a launcher starts by link (`steam://`, `heroic://`). A game whose app was already added by hand
-    /// (a path inside its install folder) is left as it is, and a removed one stays removed.
-    private static func importLaunched(_ games: [(title: String, path: String, folder: URL)], kind: String,
-                                       into pool: DatabasePool) throws -> AddResult {
-        var result = AddResult()
-        let now = Int64(Date().timeIntervalSince1970)
-        try pool.write { db in
-            for game in games {
-                let byHand = game.folder.path + "/"
-                // install_path can be the folder or, for a native GOG Mac game, the .app itself.
-                if try Bool.fetchOne(db, sql: """
-                    SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ? OR path = ? OR instr(path, ?) = 1)
-                        OR EXISTS(SELECT 1 FROM entry_file WHERE path = ? OR path = ? OR instr(path, ?) = 1)
-                    """, arguments: [game.path, game.folder.path, byHand, game.path, game.folder.path, byHand]) == true {
-                    result.skipped += 1
-                    continue
-                }
-                try insert(db, title: game.title, path: game.path, kind: kind, platform: nil, cover: nil, at: now)
-                result.added += 1
-            }
-        }
-        return result
-    }
-
     /// Sets the system of a ROM and forgets past lookups so it is matched again on that platform.
     public static func setPlatform(_ key: String, entryID: Int64, in pool: DatabasePool) throws {
         try pool.write { db in
@@ -404,7 +144,7 @@ public enum LibraryStore {
 
     public static func entries(_ db: Database) throws -> [LibraryEntry] {
         try Row.fetchAll(db, sql: """
-            SELECT e.id, COALESCE(\(edit(.title)), g.name, e.title) AS title, f.path, f.kind, e.added_at,
+            SELECT e.id, COALESCE(\(edit(.title)), g.name, e.title) AS title, f.path, f.kind,
                    COALESCE(\(edit(.summary)), g.summary) AS summary,
                    COALESCE(CAST(\(edit(.year)) AS INTEGER),
                             CAST(strftime('%Y', g.first_release, 'unixepoch') AS INTEGER)) AS year,
@@ -439,7 +179,7 @@ public enum LibraryStore {
             ORDER BY title COLLATE NOCASE
             """).map { row in
             LibraryEntry(
-                id: row["id"], title: row["title"], path: row["path"], kind: row["kind"], addedAt: row["added_at"],
+                id: row["id"], title: row["title"], path: row["path"], kind: row["kind"],
                 summary: row["summary"], year: row["year"], genres: row["genres"], developer: row["developer"],
                 coverSHA: row["cover"], heroSHA: row["hero"], matchState: row["match_state"], edited: row["edited"],
                 favourite: row["favourite"], status: (row["status"] as String?).flatMap(GameStatus.init(rawValue:)),
@@ -450,12 +190,6 @@ public enum LibraryStore {
     }
 }
 
-/// A shelf of the user's own, and the games on it.
-public struct GameCollection: Sendable, Hashable, Identifiable {
-    public let id: Int64
-    public let name: String
-    public let entries: Set<Int64>
-}
 
 extension LibraryStore {
     public static func collections(_ db: Database) throws -> [GameCollection] {
@@ -517,24 +251,3 @@ extension LibraryStore {
     }
 }
 
-/// Where a game stands in your backlog.
-public enum GameStatus: String, CaseIterable, Sendable, Hashable {
-    case playing, finished, dropped, wishlist
-
-    public var name: String {
-        switch self {
-        case .playing: "Playing"
-        case .finished: "Finished"
-        case .dropped: "Dropped"
-        case .wishlist: "Wishlist"
-        }
-    }
-    public var symbol: String {
-        switch self {
-        case .playing: "play.circle"
-        case .finished: "flag.checkered"
-        case .dropped: "xmark.circle"
-        case .wishlist: "star"
-        }
-    }
-}

@@ -186,9 +186,10 @@ public enum LaunchPlan: Equatable, Sendable {
         }
     }
 
-    public static func make(kind: String, path: String, platform: String?, chosen: Emulator?,
+    public static func make(kind: EntryKind, path: String, platform: String?, chosen: Emulator?,
                             installed: Installed) throws -> LaunchPlan {
-        if kind == "stream" {
+        switch kind {
+        case .stream:
             guard let stream = StreamAddress(path) else { throw Failure.missingFile(path) }
             // A Moonlight Enhanced that takes launch links starts the game itself. Older ones cannot be told which
             // game to start, so they open on their own home page (the host used last). moonlight-qt starts it directly.
@@ -202,15 +203,18 @@ public enum LaunchPlan: Equatable, Sendable {
             }
             guard let moonlight = installed.moonlightQt else { throw Failure.noMoonlight }
             return .launch(app: moonlight, arguments: ["stream", stream.host, stream.app])
-        }
-        if kind == "steam" || kind == "heroic" {
+        case .steam, .heroic:
             // The launcher starts it (Steam: overlay and cloud saves); it says itself when it is missing.
-            guard let url = URL(string: path), url.scheme == "steam" || url.scheme == "heroic" else { throw Failure.missingFile(path) }
+            guard let url = URL(string: path), url.scheme == kind.rawValue else { throw Failure.missingFile(path) }
             return .open(url)
+        case .app, .executable:
+            guard FileManager.default.fileExists(atPath: path) else { throw Failure.missingFile(path) }
+            return .open(URL(fileURLWithPath: path))
+        case .rom:
+            break
         }
         let file = URL(fileURLWithPath: path)
         guard FileManager.default.fileExists(atPath: path) else { throw Failure.missingFile(path) }
-        guard kind == "rom" else { return .open(file) }
         guard let key = platform, let system = GamePlatform.named(key) else { throw Failure.noPlatform }
         switch installed.emulator(for: system, chosen: chosen) {
         case .retroArch(let core):

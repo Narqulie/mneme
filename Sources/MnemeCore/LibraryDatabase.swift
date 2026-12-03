@@ -35,7 +35,7 @@ public enum LibraryDatabase {
                 table.autoIncrementedPrimaryKey("id")
                 table.column("entry_id", .integer).notNull().references("entry", onDelete: .cascade)
                 table.column("path", .text).notNull()
-                table.column("kind", .text).notNull()          // app | rom | steam | file
+                table.column("kind", .text).notNull()          // EntryKind
                 table.column("bookmark", .blob)                // finds the file again after a move
                 table.column("hash", .text)
             }
@@ -119,7 +119,7 @@ public enum LibraryDatabase {
         }
         schema.registerMigration("v5-tidy") { db in
             // Tables planned in v1 and never used. Launches are in session; kinds and methods are in the
-            // comments of v4 and below: entry_file.kind app | executable | rom | stream, match.method title | manual.
+            // comments of v4 and below: match.method title | manual. Kinds: EntryKind.
             try db.drop(table: "launch_profile")
             try db.drop(table: "collection_entry")
             try db.drop(table: "collection")

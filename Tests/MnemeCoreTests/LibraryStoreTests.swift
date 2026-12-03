@@ -34,12 +34,12 @@ import Testing
         let tree = try makeTree()
         let found = GameScanner.candidates(in: tree.appendingPathComponent("Games/Hades.app"))
         #expect(found.map(\.title) == ["Hades II"])
-        #expect(found.first?.kind == "app")
+        #expect(found.first?.kind == .app)
     }
 
     @Test func droppedExecutableIsAccepted_plainFileIsNot() throws {
         let games = try makeTree().appendingPathComponent("Games")
-        #expect(GameScanner.candidates(in: games.appendingPathComponent("run-me")).first?.kind == "executable")
+        #expect(GameScanner.candidates(in: games.appendingPathComponent("run-me")).first?.kind == .executable)
         #expect(GameScanner.candidates(in: games.appendingPathComponent("readme.txt")).isEmpty)
     }
 

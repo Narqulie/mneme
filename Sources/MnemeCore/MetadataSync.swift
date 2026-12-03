@@ -261,8 +261,8 @@ public actor MetadataSync {
                   AND NOT (f.kind = 'rom' AND e.platform IS NULL)
                 ORDER BY e.added_at DESC, e.id
                 """)
-            let roms = rows.filter { $0["kind"] == "rom" }
-            let asked = noKey ? rows.filter { $0["kind"] != "rom" } : rows
+            let roms = rows.filter { $0["kind"] == EntryKind.rom }
+            let asked = noKey ? rows.filter { $0["kind"] != EntryKind.rom } : rows
             return (asked.map { ($0["id"], $0["title"], $0["platform"], $0["path"]) }, noKey ? roms.count : 0)
         }
         var report = SyncReport(waitingForKey: waiting)

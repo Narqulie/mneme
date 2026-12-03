@@ -22,7 +22,7 @@ struct GameItem: Identifiable, Hashable, Sendable {
     var genres: [String]
     var summary: String
     var path: String
-    var kind: String            // app | executable | rom | stream | steam | heroic
+    var kind: EntryKind
     var platform: String?       // nil for Mac apps; see GamePlatform
     var developer: String?
     var coverURL: URL?
@@ -61,8 +61,7 @@ struct GameItem: Identifiable, Hashable, Sendable {
         path = entry.path
         kind = entry.kind
         platform = entry.platform
-        isFile = entry.isFile
-        missing = entry.isFile && !FileManager.default.fileExists(atPath: entry.path)
+        missing = entry.kind.isFile && !FileManager.default.fileExists(atPath: entry.path)
         coverURL = entry.coverSHA.flatMap { art[$0] } ?? entry.localCover.map { URL(fileURLWithPath: $0) }
         heroURL = entry.heroSHA.flatMap { art[$0] }
         hue = Self.hue(for: entry.title)
@@ -70,9 +69,9 @@ struct GameItem: Identifiable, Hashable, Sendable {
 
     var platformName: String { GamePlatform.displayName(platform) }
     /// False for a ROM whose system is not chosen yet: it belongs to no platform, not to Mac.
-    var placed: Bool { platform != nil || kind != "rom" }
+    var placed: Bool { platform != nil || kind != .rom }
     /// A file on this Mac (not a stream or a Steam game), so Show in Finder applies.
-    var isFile: Bool
+    var isFile: Bool { kind.isFile }
 
     /// The cache names files `<sha256>.<ext>`; the extension is not stored, so list the folder.
     static func cachedArt() -> [String: URL] {
@@ -321,14 +320,14 @@ final class LibraryModel {
     func play(_ item: GameItem) async {
         do {
             // A sleeping host is woken first; Moonlight connects once it is up.
-            if item.kind == "stream", hostOnline[item.platform ?? ""] == false, let host = host(for: item.platform),
+            if item.kind == .stream, hostOnline[item.platform ?? ""] == false, let host = host(for: item.platform),
                host.mac != nil {
                 try? HostPower.wake(host)
             }
             let plan = try LaunchPlan.make(kind: item.kind, path: item.path, platform: item.platform,
                                            chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
             let app = try await Launcher.run(plan)
-            if item.kind == "stream", case .open(let target) = plan, target.isFileURL {
+            if item.kind == .stream, case .open(let target) = plan, target.isFileURL {
                 // Moonlight Enhanced opens on its host page but cannot be told the game; hand over the name
                 // Sunshine uses, which is what its search finds (the title here may be edited or from the catalog).
                 let name = StreamAddress(item.path)?.app ?? item.title

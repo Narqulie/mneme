@@ -185,8 +185,8 @@ final class StubSteam: SteamService, @unchecked Sendable {
         _ = try LibraryStore.add(urls: [portalApp], to: pool)            // added by hand earlier
         #expect(try LibraryStore.importSteam(games, into: pool).added == 1)
         #expect(try LibraryStore.importSteam(games, into: pool).added == 0)
-        let hades = try #require(try pool.read { try LibraryStore.entries($0) }.first { $0.kind == "steam" })
-        #expect(try LaunchPlan.make(kind: "steam", path: hades.path, platform: nil, chosen: nil,
+        let hades = try #require(try pool.read { try LibraryStore.entries($0) }.first { $0.kind == .steam })
+        #expect(try LaunchPlan.make(kind: .steam, path: hades.path, platform: nil, chosen: nil,
                                     installed: Installed(applications: [], retroArchCores: root)) == .open(URL(string: hades.path)!))
         try LibraryStore.remove(entryID: hades.id, in: pool)
         #expect(try LibraryStore.importSteam(games, into: pool).added == 0)   // removed stays removed
@@ -208,7 +208,7 @@ final class StubSteam: SteamService, @unchecked Sendable {
 
 @Suite struct LinkTests {
     func entry(_ id: Int64, _ title: String) -> LibraryEntry {
-        LibraryEntry(id: id, title: title, path: "/\(title)", kind: "app", addedAt: 0, summary: nil, year: nil, genres: nil,
+        LibraryEntry(id: id, title: title, path: "/\(title)", kind: .app, summary: nil, year: nil, genres: nil,
                      developer: nil, coverSHA: nil, heroSHA: nil, matchState: nil, edited: false, favourite: false,
                      lastPlayed: nil, platform: nil, localCover: nil)
     }
@@ -244,7 +244,7 @@ final class StubSteam: SteamService, @unchecked Sendable {
         let games = HeroicLibrary.installed(root: root)
         #expect(games.map(\.title) == ["Hades", "The Witcher: Enhanced Edition", "Unknown Title"])
         #expect(games[0].path == "heroic://launch/legendary/Quail" && games[1].path == "heroic://launch/gog/1207658930")
-        #expect(try LaunchPlan.make(kind: "heroic", path: games[0].path, platform: nil, chosen: nil,
+        #expect(try LaunchPlan.make(kind: .heroic, path: games[0].path, platform: nil, chosen: nil,
                                     installed: Installed(applications: [], retroArchCores: root)) == .open(URL(string: games[0].path)!))
 
         let dir = root.appendingPathComponent("db")

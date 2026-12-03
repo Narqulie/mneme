@@ -38,7 +38,7 @@ import Testing
             .sorted { $0.title < $1.title }
         #expect(found.map(\.title) == ["Crash Bandicoot", "Super Mario World"])
         #expect(found.map(\.platform) == ["psx", "snes"])
-        #expect(found.allSatisfy { $0.kind == "rom" })
+        #expect(found.allSatisfy { $0.kind == .rom })
         // Dropped on its own, an unplaced disc image is still taken, without a system.
         let single = GameScanner.candidates(in: temp.appendingPathComponent("Roms/loose.iso"))
         #expect(single.count == 1 && single[0].platform == nil)
@@ -50,7 +50,7 @@ import Testing
         let cores = temp.appendingPathComponent("cores")
         let installed = Installed(applications: [apps], retroArchCores: cores)
         func plan(_ chosen: Emulator? = nil) throws -> LaunchPlan {
-            try LaunchPlan.make(kind: "rom", path: rom.path, platform: "snes", chosen: chosen, installed: installed)
+            try LaunchPlan.make(kind: .rom, path: rom.path, platform: "snes", chosen: chosen, installed: installed)
         }
 
         #expect(throws: LaunchPlan.Failure.noEmulator("Super Nintendo")) { try plan() }
@@ -66,7 +66,7 @@ import Testing
         #expect(try plan(.app("bsnes-standalone")) == plan())
 
         #expect(throws: LaunchPlan.Failure.noPlatform) {
-            try LaunchPlan.make(kind: "rom", path: rom.path, platform: nil, chosen: nil, installed: installed)
+            try LaunchPlan.make(kind: .rom, path: rom.path, platform: nil, chosen: nil, installed: installed)
         }
     }
 
@@ -117,7 +117,7 @@ import Testing
             let known = registered, links = launchLinks
             let installed = Installed(applications: [apps], retroArchCores: temp, byBundleID: { known[$0] },
                                       opensScheme: { $0 == "moonlight-enhanced" && links })
-            return try LaunchPlan.make(kind: "stream", path: path, platform: "stream:GamingPC", chosen: nil, installed: installed)
+            return try LaunchPlan.make(kind: .stream, path: path, platform: "stream:GamingPC", chosen: nil, installed: installed)
         }
         #expect(throws: LaunchPlan.Failure.noMoonlight) { try plan() }
         _ = try touch("Applications/Moonlight.app/Contents/Info.plist")   // some other app named Moonlight
@@ -140,7 +140,7 @@ import Testing
         #expect(try pool.read { try LibraryStore.entries($0) }.allSatisfy { $0.platform == "stream:Den" })
 
         let desktop = try pool.read { try LibraryStore.entries($0) }.first { $0.title == "Desktop" }!
-        #expect(desktop.kind == "stream")
+        #expect(desktop.kind == .stream)
         try LibraryStore.remove(entryID: desktop.id, in: pool)
         #expect(try LibraryStore.importStreams(games, into: pool).added == 0)
         #expect(try pool.read { try LibraryStore.entries($0) }.map(\.title) == ["Teardown"])

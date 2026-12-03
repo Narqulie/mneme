@@ -14,10 +14,6 @@ public struct SGDBImage: Sendable, Identifiable, Hashable {
     public let thumb: URL
 }
 
-public enum ArtKind: String, Sendable, CaseIterable {
-    case cover, hero
-    public var name: String { self == .cover ? "Cover" : "Hero" }
-}
 
 public enum SGDBError: LocalizedError {
     case http(Int), badResponse
