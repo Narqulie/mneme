@@ -1,28 +1,35 @@
 import MnemeCore
 import SwiftUI
 
+/// Two panes in the standard settings toolbar; the window is titled after the open one, and the
+/// pane shown last opens again.
 struct SettingsView: View {
+    let model: LibraryModel
+    @AppStorage("settingsPane") private var pane = "library"
+
+    var body: some View {
+        TabView(selection: $pane) {
+            Tab("Library", systemImage: "books.vertical", value: "library") { LibrarySettings(model: model) }
+            Tab("Catalogs", systemImage: "key", value: "catalogs") { CatalogSettings(model: model) }
+        }
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct LibrarySettings: View {
     let model: LibraryModel
     @State private var choosingFolder = false
 
     var body: some View {
         Form {
-            KeySection(name: "TheGamesDB", service: Keychain.tgdbService, current: Keychain.tgdbKey,
-                       footer: "Mac and streamed games get covers and details from the Steam store, which needs no key. ROMs, and games Steam does not list, use thegamesdb.net. Its free key allows about 1,000 requests a month; each game is looked up once, which takes two or three.") {
-                Task { await model.syncMetadata(newKey: true) }
-                return "Saved. Matching your games now; ⇧⌘R retries the ones not found."
-            }
-            KeySection(name: "SteamGridDB", service: Keychain.steamGridService, current: Keychain.steamGridKey,
-                       footer: "Optional. With a free key from steamgriddb.com (Preferences > API), Change Art… can search community covers and banners. Only the title you search for is sent.") {
-                "Saved. Change Art… can search SteamGridDB now."
-            }
             Section {
                 ForEach(model.watched, id: \.self) { path in
                     HStack {
                         Label((path as NSString).abbreviatingWithTildeInPath, systemImage: "folder")
                         Spacer()
                         Button("Stop Watching", systemImage: "minus.circle") { model.setWatched(false, URL(fileURLWithPath: path)) }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("Stop Watching")
                     }
                 }
                 Button("Watch a Folder…") { choosingFolder = true }
@@ -36,8 +43,25 @@ struct SettingsView: View {
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { model.setWatched(true, url) }
         }
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct CatalogSettings: View {
+    let model: LibraryModel
+
+    var body: some View {
+        Form {
+            KeySection(name: "TheGamesDB", service: Keychain.tgdbService, current: Keychain.tgdbKey,
+                       footer: "Mac and streamed games get covers and details from the Steam store, which needs no key. ROMs, and games Steam does not list, use thegamesdb.net. Its free key allows about 1,000 requests a month; each game is looked up once, which takes two or three.") {
+                Task { await model.syncMetadata(newKey: true) }
+                return "Saved. Matching your games now; ⇧⌘R retries the ones not found."
+            }
+            KeySection(name: "SteamGridDB", service: Keychain.steamGridService, current: Keychain.steamGridKey,
+                       footer: "Optional. With a free key from steamgriddb.com (Preferences > API), Change Art… can search community covers and banners. Only the title you search for is sent.") {
+                "Saved. Change Art… can search SteamGridDB now."
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

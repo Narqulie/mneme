@@ -87,7 +87,7 @@ struct CandidateRow: View {
                 Text([candidate.platform, candidate.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let overview = candidate.overview, !overview.isEmpty {
-                    Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(overview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)

@@ -15,6 +15,9 @@ struct GameDetail: View {
     @State private var suggestions: [MatchCandidate] = []
 
     private let heroHeight: CGFloat = 420
+    private var page: GamePageActions {
+        GamePageActions(edit: { editing = true }, changeArt: { changingArt = true }, changeGame: { picking = true })
+    }
 
     var body: some View {
         ScrollView {
@@ -35,36 +38,20 @@ struct GameDetail: View {
         .navigationTitle(game.title)
         .toolbar {
             // One group: both act on this game. The system draws the shared glass.
+            // The filled heart is the state; no tint, so the toolbar keeps to the system's monochrome.
             ToolbarItemGroup {
                 Button(game.favourite ? "Remove from Favourites" : "Add to Favourites",
                        systemImage: game.favourite ? "heart.fill" : "heart") { model.toggleFavourite(game) }
-                    .tint(game.favourite ? .pink : nil)
+                    .help(game.favourite ? "Remove from Favourites" : "Add to Favourites")
                 Menu("More", systemImage: "ellipsis") {
-                    Button("Edit Details…", systemImage: "pencil") { editing = true }
-                    Button("Change Art…", systemImage: "photo") { changingArt = true }
-                    StatusMenu(game: game, model: model)
-                    CollectionMenu(game: game, model: model)
-                    Divider()
-                    Button("Reset Edits", systemImage: "arrow.uturn.backward") { model.resetEdits(game) }
-                        .disabled(!game.edited)
-                    Divider()
-                    Button("Match Again", systemImage: "arrow.triangle.2.circlepath") { Task { await model.rematch(game) } }
-                    Button("Change Game…", systemImage: "magnifyingglass") { picking = true }
-                    Button("Remove Match", systemImage: "xmark.circle") { model.removeMatch(game) }
-                        .disabled(!game.matched)
-                    Divider()
-                    if game.isFile {
-                        Button("Show in Finder", systemImage: "folder") { game.reveal() }
-                    }
-                    Button("Remove from Library…", systemImage: "trash", role: .destructive) { confirmRemove = true }
+                    GameMenuItems(game: game, model: model, place: .moreButton(page)) { confirmRemove = true }
                 }
+                .help("More")
             }
         }
-        .focusedSceneValue(\.gameActions, model.couchMode ? nil : GameActions(
-            favourite: game.favourite,
-            play: { Task { await model.play(game) } },
-            toggleFavourite: { model.toggleFavourite(game) },
-            edit: { editing = true }, changeGame: { picking = true }, remove: { confirmRemove = true }))
+        // The Game menu lists the same actions for the open page.
+        .focusedSceneValue(\.openGame, model.couchMode ? nil
+                           : OpenGame(game: game, model: model, page: page) { confirmRemove = true })
         // Reloads when the match changes, so the list goes away once a game is picked.
         .task(id: "\(game.id)-\(game.matched)") { suggestions = game.matched ? [] : model.suggestions(for: game) }
         .sheet(isPresented: $picking) { MatchPicker(game: game, model: model) }
@@ -97,8 +84,9 @@ struct GameDetail: View {
                         if let status = game.status {
                             Label(statusText(status), systemImage: status.symbol)
                                 .font(.callout.weight(.semibold))
+                                // Information, not a control: a dimmed capsule instead of glass.
                                 .padding(.horizontal, 10).padding(.vertical, 4)
-                                .glassEffect(.regular, in: .capsule)
+                                .background(.black.opacity(0.35), in: .capsule)
                         }
                     }
                     .foregroundStyle(.white)
@@ -129,8 +117,9 @@ struct GameDetail: View {
 
     // MARK: Content layer
 
+    /// Five tiles on one row when there is room, wrapping in a narrower window instead of truncating.
     private var stats: some View {
-        HStack(spacing: 14) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 14)], spacing: 14) {
             StatTile(symbol: "calendar", label: "Released", value: game.year.map(String.init) ?? "Unknown")
             StatTile(symbol: "hammer", label: "Developer", value: game.developer ?? "Unknown")
             StatTile(symbol: "clock", label: "Last Played",
@@ -283,7 +272,7 @@ struct GameDetail: View {
                         .selectionDisabled(!ready)
                 }
             }
-            Text("Used for every \(system.name) game.").font(.caption).foregroundStyle(.secondary)
+            Text("Used for every \(system.name) game.").font(.subheadline).foregroundStyle(.secondary)
         }
     }
 
@@ -347,11 +336,13 @@ private struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Image(systemName: symbol).foregroundStyle(.secondary)
-            Text(value).font(.title3.weight(.semibold)).lineLimit(1)
+            Text(value).font(.title3.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
             Text(label).font(.subheadline).foregroundStyle(.secondary)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+        .help(value)
         .background(.regularMaterial, in: .rect(cornerRadius: 20))
         .accessibilityElement(children: .combine)
     }

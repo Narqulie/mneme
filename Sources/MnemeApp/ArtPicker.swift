@@ -58,7 +58,7 @@ struct ArtPicker: View {
         }
         .padding(16)
         .frame(width: 720, height: 560)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, url.isFileURL else { return false }
             useFile(url)

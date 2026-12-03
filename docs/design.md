@@ -62,10 +62,12 @@ Apps start through Launch Services (RetroArch and moonlight-qt as a new instance
 ## Interface
 
 - `ContentView`: sidebar (library lists, then platforms when there is more than one), grid, game pages through a navigation stack.
-- `LibraryGrid`: featured banner, cover grid, genre filter bar in the bottom safe area.
+- `LibraryGrid`: featured banner and cover grid. Sort and the genre filter are toolbar menus; the list publishes them (`LibraryViewOptions`) so the View menu has the same two. Nothing sits at the bottom of the window.
 - `GameDetail`: hero art with `backgroundExtensionEffect`, one tinted control (Play), details on materials.
-- Every per-game action is also in the Game menu with a shortcut, driven by a focused value from the open game page.
-- `CouchMode`: a full-screen overlay with shelves and one row of covers, driven by `CouchInput` from the keyboard or `GameController` (d-pad, left stick, A, B, Y, shoulders, Menu).
+- Every per-game action is listed once, in `GameMenuItems`, for a cover's context menu, the More button and the Game menu (driven by a focused value from the open page). Shortcuts show in the menu bar only.
+- Liquid Glass is for controls and navigation: the toolbar, the sidebar, Play, the heart under the pointer, couch mode's shelf buttons, the toast and the drop hint. Badges and tiles in the content use standard materials.
+- Sync progress shows at the foot of the sidebar. Cover size and the open list are kept in user defaults; Reduce Motion turns off the hover and couch-mode animations.
+- `CouchMode`: a full-screen overlay with shelves and one row of covers, driven by `CouchInput` from the keyboard, the pointer or `GameController` (d-pad, left stick, A, B, Y, shoulders, Menu). It is always dark, and its hints use the controller's own symbols (`sfSymbolsName`).
 - `Spotlight`: every game is a Core Spotlight item; the app delegate opens its page when it is chosen. `mneme://game/<title>` and `mneme://play/<title>` do the same from links and Shortcuts. Siri phrases would need App Intents metadata, which a SwiftPM build does not produce.
 
 ## Tests

@@ -6,17 +6,60 @@ enum SortOrder: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Content layer: a featured banner and the covers. The glass layer is the toolbar, the sidebar
-/// and the filter bar pinned to the bottom; covers scroll beneath them.
+/// What the open list shows and in which order. The list publishes it so the View menu has the same
+/// Sort and Filter as the toolbar.
+struct LibraryViewOptions {
+    let sort: Binding<SortOrder>
+    let genre: Binding<String?>
+    let genres: [String]
+}
+
+extension FocusedValues {
+    @Entry var libraryView: LibraryViewOptions?
+}
+
+struct SortPicker: View {
+    @Binding var sort: SortOrder
+    var body: some View {
+        Picker("Sort By", selection: $sort) {
+            ForEach(SortOrder.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+struct GenrePicker: View {
+    @Binding var genre: String?
+    let genres: [String]
+    var body: some View {
+        Picker("Genre", selection: $genre) {
+            Text("All Genres").tag(String?.none)
+            ForEach(genres, id: \.self) { Text($0).tag(String?.some($0)) }
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+/// Cover width in the grid, kept between launches. View > Zoom In and Zoom Out change it.
+enum CoverSize {
+    static let key = "coverSize"
+    static let range = 140.0...280.0
+    static let standard = 180.0
+    static let step = 20.0
+}
+
+/// Content layer: a featured banner and the covers. The glass layer is the toolbar and the sidebar;
+/// covers scroll beneath the toolbar.
 struct LibraryGrid: View {
     let games: [GameItem]
     let model: LibraryModel
     var showsFeatured = false
     @State var sort: SortOrder = .name
 
-    @State private var tile: Double = 180
+    @AppStorage(CoverSize.key) private var tile = CoverSize.standard
     @State private var genre: String?
     @State private var removing: GameItem?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var genres: [String] { Array(Set(games.flatMap(\.genres))).sorted() }
 
@@ -55,7 +98,7 @@ struct LibraryGrid: View {
                                 CoverCard(game: game) { model.toggleFavourite(game) }
                                 Text(game.weekTime > 0 ? "\(PlayTime.text(game.weekTime)) this week"
                                                        : "Played \(game.lastPlayed!.formatted(.relative(presentation: .named)))")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.subheadline).foregroundStyle(.secondary)
                             }
                             .frame(width: 130)
                         }
@@ -95,65 +138,28 @@ struct LibraryGrid: View {
             LinearGradient(colors: [(featured?.colors[1] ?? .clear).opacity(0.3), .clear],
                            startPoint: .top, endPoint: .center)
                 .ignoresSafeArea())
-        // A custom bar in the safe area gets the system scroll edge effect behind it.
-        .safeAreaBar(edge: .bottom) { filterBar }
         .confirmRemoval(of: $removing, model: model)
-        .animation(.smooth, value: genre)
-        .animation(.smooth, value: tile)
-        .navigationSubtitle("\(shown.count) \(shown.count == 1 ? "game" : "games")")
+        .animation(reduceMotion ? nil : .smooth, value: genre)
+        .animation(reduceMotion ? nil : .smooth, value: tile)
+        // An active filter is named next to the count, so the shorter list explains itself.
+        .navigationSubtitle((genre.map { "\($0) · " } ?? "") + "\(shown.count) \(shown.count == 1 ? "game" : "games")")
         .toolbar {
-            ToolbarItem {
-                Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                    Picker("Sort by", selection: $sort) {
-                        ForEach(SortOrder.allCases) { Text($0.rawValue).tag($0) }
-                    }
+            // One group: both change what this list shows. The same two are in the View menu.
+            ToolbarItemGroup {
+                Menu("Sort", systemImage: "arrow.up.arrow.down") { SortPicker(sort: $sort) }
+                    .help("Sort")
+                Menu("Filter by Genre", systemImage: "line.3.horizontal.decrease") {
+                    GenrePicker(genre: $genre, genres: genres)
                 }
+                .help(genre.map { "Showing \($0)" } ?? "Filter by Genre")
+                .disabled(genres.isEmpty)
             }
         }
+        .focusedSceneValue(\.libraryView, LibraryViewOptions(sort: $sort, genre: $genre, genres: genres))
     }
 
-    @ViewBuilder private func menu(for game: GameItem) -> some View {
-        Button("Play", systemImage: "play") { Task { await model.play(game) } }
-        Button(game.favourite ? "Remove from Favourites" : "Add to Favourites",
-               systemImage: game.favourite ? "heart.slash" : "heart") { model.toggleFavourite(game) }
-        StatusMenu(game: game, model: model)
-        CollectionMenu(game: game, model: model)
-        if game.isFile {
-            Button("Show in Finder", systemImage: "folder") { game.reveal() }
-        }
-        Divider()
-        Button("Remove from Library…", systemImage: "trash", role: .destructive) { removing = game }
-    }
-
-    private var filterBar: some View {
-        HStack(spacing: 10) {
-            // Chips get their own glass container, clipped to the bar: glass in a shared container
-            // is drawn outside a scroll view's bounds.
-            GlassEffectContainer(spacing: 12) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        GlassChip(title: "All", selected: genre == nil) { genre = nil }
-                        ForEach(genres, id: \.self) { name in
-                            GlassChip(title: name, selected: genre == name) { genre = genre == name ? nil : name }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .scrollIndicators(.hidden)
-            }
-            .clipShape(.rect(cornerRadius: 22))
-            HStack(spacing: 8) {
-                Image(systemName: "square.grid.3x3").imageScale(.small).accessibilityHidden(true)
-                Slider(value: $tile, in: 140...280).frame(width: 110).labelsHidden()
-                    .accessibilityLabel("Cover size")
-                Image(systemName: "square.grid.2x2").imageScale(.small).accessibilityHidden(true)
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 16)
+    private func menu(for game: GameItem) -> some View {
+        GameMenuItems(game: game, model: model) { removing = game }
     }
 }
 
@@ -168,8 +174,8 @@ private struct FeaturedBanner: View {
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(game.favourite ? "From your favourites" : "In your library")
-                            .font(.subheadline.weight(.semibold)).textCase(.uppercase).opacity(0.8)
+                        Text(game.favourite ? "From Your Favourites" : "In Your Library")
+                            .font(.subheadline.weight(.semibold)).opacity(0.85)
                         Text(game.title).font(.system(size: 40, weight: .heavy, design: .rounded)).lineLimit(1)
                     }
                     .foregroundStyle(.white)
@@ -196,6 +202,7 @@ struct CoverCard: View {
     let onFavourite: () -> Void
     @State private var pointer: CGPoint?
     @State private var size: CGSize = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -207,14 +214,16 @@ struct CoverCard: View {
                 .overlay(alignment: .bottomLeading) {
                     if game.missing {
                         Label("Missing", systemImage: "questionmark.folder")
-                            .font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 4)
-                            .glassEffect(.regular, in: .capsule).padding(8)
+                            // A badge is information, so it gets a standard material, not glass.
+                            .font(.subheadline.bold()).padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.regularMaterial, in: .capsule).padding(8)
                             .help("Not found at \(game.path). Move it back, connect its disk, or remove it.")
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    // A favourite stays visible as a filled heart; an empty one appears on hover.
-                    if game.favourite || pointer != nil {
+                    // Under the pointer: a glass button, the one control on the cover. Otherwise a favourite
+                    // is marked with a plain heart, so a shelf of favourites is not a shelf of glass.
+                    if pointer != nil {
                         Button(action: onFavourite) {
                             Image(systemName: game.favourite ? "heart.fill" : "heart")
                                 .font(.callout.weight(.semibold))
@@ -223,14 +232,21 @@ struct CoverCard: View {
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
                         .padding(10)
+                        .help(game.favourite ? "Remove from Favourites" : "Add to Favourites")
                         .accessibilityLabel(game.favourite ? "Remove from favourites" : "Add to favourites")
-                        .transition(.scale.combined(with: .opacity))
+                        .transition(.opacity)
+                    } else if game.favourite {
+                        Image(systemName: "heart.fill")
+                            .font(.callout.weight(.semibold)).foregroundStyle(.pink)
+                            .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                            .padding(18)
+                            .accessibilityLabel("Favourite")
                     }
                 }
                 .clipShape(.rect(cornerRadius: 16))
                 .shadow(color: .black.opacity(pointer == nil ? 0.25 : 0.45), radius: pointer == nil ? 8 : 20,
                         y: pointer == nil ? 4 : 12)
-                .scaleEffect(pointer == nil ? 1 : 1.04)
+                .scaleEffect(pointer == nil || reduceMotion ? 1 : 1.04)
                 .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
                 .onContinuousHover { phase in
                     switch phase {
@@ -246,7 +262,7 @@ struct CoverCard: View {
             }
         }
         .contentShape(.rect)
-        .animation(.smooth(duration: 0.22), value: pointer == nil)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: pointer == nil)
         .accessibilityElement(children: .combine)
     }
 

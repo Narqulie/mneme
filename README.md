@@ -27,10 +27,10 @@ Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID 
 - **Your own art.** Drop an image on a game page's cover, or use More > Change Art… to set a cover or hero from a file. With a free SteamGridDB key in Settings, Change Art… also lists community covers and banners to pick from.
 - **Play time.** A session runs from Play until the app that runs the game quits. The library opens with Continue Playing, and each game page shows its total. A stream through Moonlight Enhanced counts until you quit Moonlight Enhanced or start another game in it. Games opened in Terminal, and games still running when Mneme quits, are not counted.
 - **Spotlight and links.** Every game is in Spotlight; choosing one opens its page. `mneme://play/<title>` starts a game and `mneme://game/<title>` opens its page, so a Shortcut with Open URL can start a game.
-- **Couch mode.** View > Couch Mode (⇧⌘F), or the Menu button on a controller, fills the screen with big art and one row of covers. Use a controller or the keyboard: left and right pick a game, up and down or the shoulder buttons switch shelves, A or Return plays, Y or Space adds a favourite, B or Esc leaves.
+- **Couch mode.** View > Couch Mode (⇧⌘F), or the Menu button on a controller, fills the screen with big art and one row of covers. Use a controller or the keyboard: left and right pick a game, up and down or the shoulder buttons switch shelves, A or Return plays, Y or Space adds a favourite, B or Esc leaves. The hints at the bottom show the connected controller's own buttons, and the pointer works too: click a cover to pick it, click it again to play.
 - **Moved games and watched folders.** A game moved or renamed on the same disk is found again, with its favourites, edits and play time. One that is gone shows Missing. Folders you watch (Settings) add their new games when Mneme starts or comes to the front.
 - **Box art and details.** Mac and streamed games are looked up on the Steam store first, then on [TheGamesDB](https://thegamesdb.net). ROMs use TheGamesDB only. Mneme applies a match only when the title matches exactly on the right platform (Mac or PC for Mac and streamed games, the console for a ROM). When there is none, the game page lists Possible Matches and you can apply one with a click. Change Game… searches by hand, Remove Match clears a wrong one, and Edit Details (⌘I) changes any field locally without touching the catalog.
-- **Finding things.** Favourites, Recently Played, Continue Playing, your collections, Needs a Look (games with no match), one list per platform, a genre filter, sorting and a cover size slider.
+- **Finding things.** Favourites, Recently Played, Continue Playing, your collections, Needs a Look (games with no match), one list per platform, sorting and a genre filter in the toolbar, and View > Zoom In and Zoom Out for the cover size. Mneme opens on the list and cover size you used last.
 
 | Game page | ROM settings |
 | --- | --- |
@@ -50,6 +50,8 @@ Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID 
 | ⌘I | Edit details |
 | ⌘⌫ | Remove from library (the file stays) |
 | ⇧⌘R | Match games again |
+| ⌘N | New collection |
+| ⌘+ / ⌘− | Larger or smaller covers |
 | ⇧⌘F | Couch mode |
 
 ## TheGamesDB key

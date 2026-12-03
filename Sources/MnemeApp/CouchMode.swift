@@ -17,6 +17,7 @@ struct CouchMode: View {
     @State private var shelfName: String?   // by name: shelves come and go (Playing appears after the first Play)
     @State private var index = 0
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Shelf { let name: String; let games: [GameItem] }
 
@@ -54,6 +55,8 @@ struct CouchMode: View {
             .padding(48)
         }
         .background(.black)
+        // Always dark, like a media player: the art is the page, and text has to read on it in either appearance.
+        .environment(\.colorScheme, .dark)
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -73,8 +76,8 @@ struct CouchMode: View {
         .onReceive(NotificationCenter.default.publisher(for: .couchInput)) { note in
             if let input = note.object as? CouchInput { handle(input) }
         }
-        .animation(.smooth(duration: 0.25), value: index)
-        .animation(.smooth(duration: 0.3), value: shelf)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: index)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: shelf)
     }
 
     private func handle(_ input: CouchInput) {
@@ -119,15 +122,25 @@ struct CouchMode: View {
         .ignoresSafeArea()
     }
 
+    /// Shelves and Leave: the only glass on the page, in one container, with the system button styles.
     private var shelfTabs: some View {
-        HStack(spacing: 10) {
-            ForEach(Array(shelves.enumerated()), id: \.offset) { offset, item in
-                let lit = offset == shelf
-                Text(item.name)
-                    .font(.title3.weight(lit ? .bold : .medium))
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .glassEffect(lit ? .regular.tint(.accentColor) : .regular, in: .capsule)
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                ForEach(Array(shelves.enumerated()), id: \.offset) { offset, item in
+                    let pick = { shelfName = item.name; index = 0; focused = true }
+                    if offset == shelf {
+                        Button(item.name, action: pick).buttonStyle(.glassProminent).accessibilityAddTraits(.isSelected)
+                    } else {
+                        Button(item.name, action: pick).buttonStyle(.glass)
+                    }
+                }
+                Spacer()
+                Button("Leave Couch Mode", systemImage: "xmark", action: exit)
+                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                    .help("Leave Couch Mode")
             }
+            .font(.title3.weight(.medium))
+            .controlSize(.large)
         }
     }
 
@@ -168,7 +181,11 @@ struct CouchMode: View {
                             .scaleEffect(selected ? 1.12 : 1)
                             .shadow(color: .black.opacity(selected ? 0.6 : 0.3), radius: selected ? 18 : 6, y: 8)
                             .id(offset)
-                            .onTapGesture { index = offset }
+                            // The pointer works like the controller: pick a cover, then press it again to play.
+                            .onTapGesture { if selected { handle(.play) } else { index = offset } }
+                            .accessibilityElement()
+                            .accessibilityLabel(item.title)
+                            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
                     }
                 }
                 .padding(.vertical, 24).padding(.horizontal, 12)
@@ -179,22 +196,35 @@ struct CouchMode: View {
         }
     }
 
+    /// What to press, shown with the connected controller's own button symbols, or the keys when there is none.
     private var hints: some View {
-        HStack(spacing: 22) {
-            hint("A", "Play"); hint("Y", "Favourite"); hint("LB RB", "Shelf"); hint("B", "Leave")
-            Spacer()
-            Text("Arrows, Return, Space and Esc work too").foregroundStyle(.secondary)
+        HStack(spacing: 26) {
+            if let pad = ControllerInput.shared.glyphs {
+                hint([pad.play], "Play"); hint([pad.favourite], "Favourite")
+                hint([pad.previousShelf, pad.nextShelf], "Shelf"); hint([pad.back], "Leave")
+            } else {
+                hint(["arrow.left", "arrow.right"], "Browse"); hint(["arrow.up", "arrow.down"], "Shelf")
+                hint(["return"], "Play"); hint(["space"], "Favourite"); hint(["escape"], "Leave")
+            }
         }
-        .font(.callout)
+        .font(.title3)
+        .foregroundStyle(.secondary)
     }
 
-    private func hint(_ button: String, _ label: String) -> some View {
+    private func hint(_ symbols: [String], _ label: String) -> some View {
         HStack(spacing: 6) {
-            Text(button).font(.callout.bold()).padding(.horizontal, 7).padding(.vertical, 2)
-                .background(.white.opacity(0.18), in: .capsule)
+            ForEach(symbols, id: \.self) { Image(systemName: $0).symbolVariant(.fill).foregroundStyle(.primary) }
             Text(label)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
+}
+
+/// The SF Symbols a connected controller uses for its own buttons (A is a cross on a DualSense).
+struct ControllerGlyphs: Equatable {
+    var play = "a.circle", back = "b.circle", favourite = "y.circle"
+    var previousShelf = "lb.button.roundedbottom.horizontal", nextShelf = "rb.button.roundedbottom.horizontal"
 }
 
 extension Notification.Name {
@@ -203,17 +233,35 @@ extension Notification.Name {
 
 /// Turns game controller buttons into `CouchInput` notifications. The Menu button opens and closes
 /// couch mode from anywhere in the app; the other buttons act only while it is open.
-@MainActor
+@MainActor @Observable
 final class ControllerInput {
     static let shared = ControllerInput()
-    private var lastStickMove = Date.distantPast
+    /// Button symbols of the connected controller; nil when there is none, so hints show keys instead.
+    private(set) var glyphs: ControllerGlyphs?
+    @ObservationIgnored private var lastStickMove = Date.distantPast
 
     func start() {
-        NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { _ in
-            // Attach to the current list rather than send the notification's controller across actors.
-            MainActor.assumeIsolated { GCController.controllers().forEach(self.attach) }
+        for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                // Read the current list rather than send the notification's controller across actors.
+                MainActor.assumeIsolated { self.refresh() }
+            }
         }
-        GCController.controllers().forEach(attach)
+        refresh()
+    }
+
+    private func refresh() {
+        let pads = GCController.controllers()
+        pads.forEach(attach)
+        glyphs = pads.compactMap(\.extendedGamepad).first.map { pad in
+            var symbols = ControllerGlyphs()
+            symbols.play = pad.buttonA.sfSymbolsName ?? symbols.play
+            symbols.back = pad.buttonB.sfSymbolsName ?? symbols.back
+            symbols.favourite = pad.buttonY.sfSymbolsName ?? symbols.favourite
+            symbols.previousShelf = pad.leftShoulder.sfSymbolsName ?? symbols.previousShelf
+            symbols.nextShelf = pad.rightShoulder.sfSymbolsName ?? symbols.nextShelf
+            return symbols
+        }
     }
 
     private func send(_ input: CouchInput) {

@@ -30,13 +30,46 @@ enum SidebarItem: Hashable {
         case .status(let status): status.symbol
         }
     }
+
+    /// For remembering the list between launches. A platform key may itself contain a colon (stream:<host>).
+    var storageKey: String {
+        switch self {
+        case .library: "library"
+        case .favourites: "favourites"
+        case .recent: "recent"
+        case .needsALook: "needsALook"
+        case .platform(nil): "mac"
+        case .platform(let key?): "platform:" + key
+        case .collection(let id): "collection:\(id)"
+        case .status(let status): "status:" + status.rawValue
+        }
+    }
+
+    init?(storageKey: String) {
+        let parts = storageKey.split(separator: ":", maxSplits: 1).map(String.init)
+        switch (parts.first, parts.count > 1 ? parts[1] : nil) {
+        case ("library", nil): self = .library
+        case ("favourites", nil): self = .favourites
+        case ("recent", nil): self = .recent
+        case ("needsALook", nil): self = .needsALook
+        case ("mac", nil): self = .platform(nil)
+        case ("platform", let key?): self = .platform(key)
+        case ("collection", let id?): guard let id = Int64(id) else { return nil }; self = .collection(id)
+        case ("status", let raw?): guard let status = GameStatus(rawValue: raw) else { return nil }; self = .status(status)
+        default: return nil
+        }
+    }
+    static let storage = "sidebarSelection"
 }
 
 struct ContentView: View {
     @Bindable var model: LibraryModel
     let startupError: String?
 
-    @State private var selection: SidebarItem? = .library
+    /// Opens on the list shown last time.
+    @State private var selection: SidebarItem? =
+        SidebarItem(storageKey: UserDefaults.standard.string(forKey: SidebarItem.storage) ?? "") ?? .library
+    @State private var deleting: GameCollection?
     @State private var path: [Int64] = []
     @State private var wasFullScreen = false
     @State private var search = ""
@@ -89,9 +122,14 @@ struct ContentView: View {
         .help(online == true ? "\(host.name) is up" : online == false ? "\(host.name) is asleep or off" : "Checking \(host.name)…")
         .accessibilityValue(online == true ? "online" : "offline")
         .contextMenu {
-            Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
-                .disabled(host.mac == nil || online == true)
-            Button("Check Again", systemImage: "arrow.clockwise") { Task { await model.refreshHosts() } }
+            // A context menu leaves out what cannot be done now instead of dimming it.
+            Group {
+                if host.mac != nil, online == false {
+                    Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
+                }
+                Button("Check Again", systemImage: "arrow.clockwise") { Task { await model.refreshHosts() } }
+            }
+            .labelStyle(.titleAndIcon)
         }
         .tag(SidebarItem.platform(host.platform))
     }
@@ -119,7 +157,7 @@ struct ContentView: View {
         case .recent: "Games you start from Mneme show up here."
         case .collection: "Right-click a cover, or use More on a game page, and choose Add to Collection."
         case .status: "Right-click a cover, or use More on a game page, and choose a Status."
-        default: "Try a different search."
+        default: "Nothing in this list yet."
         }
     }
 
@@ -156,11 +194,11 @@ struct ContentView: View {
                     ForEach(model.collections) { collection in
                         row(.collection(collection.id), count: collection.entries.count)
                             .contextMenu {
-                                Button("Rename…") { model.naming = .rename(collection) }
-                                Button("Delete Collection", role: .destructive) {
-                                    if selection == .collection(collection.id) { selection = .library }
-                                    model.deleteCollection(collection)
+                                Group {
+                                    Button("Rename…", systemImage: "pencil") { model.naming = .rename(collection) }
+                                    Button("Delete Collection…", systemImage: "trash", role: .destructive) { deleting = collection }
                                 }
+                                .labelStyle(.titleAndIcon)
                             }
                     }
                 } header: {
@@ -168,11 +206,26 @@ struct ContentView: View {
                         Text("Collections")
                         Spacer()
                         Button("New Collection", systemImage: "plus") { model.naming = .new(entryID: nil) }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("New Collection")
                     }
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
+            // Background work reports here, where Mail and Photos put theirs, not over the covers.
+            .safeAreaInset(edge: .bottom) {
+                if let status = model.syncStatus { SyncStatus(text: status, progress: model.syncProgress) }
+            }
+            .confirmationDialog("Delete the collection “\(deleting?.name ?? "")”?",
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete Collection", role: .destructive) {
+                    guard let collection = deleting else { return }
+                    if selection == .collection(collection.id) { selection = .library }
+                    model.deleteCollection(collection)
+                }
+            } message: {
+                Text("Its games stay in your library.")
+            }
         } detail: {
             NavigationStack(path: $path) {
                 Group {
@@ -183,12 +236,14 @@ struct ContentView: View {
                         ContentUnavailableView {
                             Label("No games yet", systemImage: "tray")
                         } description: {
-                            Text("Drop apps, executables or folders here.")
+                            Text("Drop apps, ROMs or folders here. Games from Steam, Heroic and Moonlight are added on their own.")
                         } actions: {
                             Button("Add Games…", systemImage: "plus") { model.importing = true }
                                 .buttonStyle(.glassProminent)
                                 .controlSize(.large)
                         }
+                    } else if visible.isEmpty, !search.isEmpty {
+                        ContentUnavailableView.search(text: search)   // the system's "No Results for …"
                     } else if visible.isEmpty {
                         ContentUnavailableView(emptyTitle, systemImage: selection?.symbol ?? "tray",
                                                description: Text(emptyHint))
@@ -254,7 +309,10 @@ struct ContentView: View {
         }
         .onOpenURL { url in Task { await model.open(url) } }
         // A sidebar choice always shows that list, even from a game page.
-        .onChange(of: selection) { path = [] }
+        .onChange(of: selection) {
+            path = []
+            UserDefaults.standard.set(selection?.storageKey, forKey: SidebarItem.storage)
+        }
         // Typing a search while a game is open shows the results, not the game.
         .onChange(of: search) { if !search.isEmpty { path = [] } }
         .dropDestination(for: URL.self) { urls, _ in
@@ -283,19 +341,14 @@ struct ContentView: View {
             }
             await model.observe()
         }
-        .overlay(alignment: .bottomLeading) {
-            if let status = model.syncStatus {
-                Text(status).font(.caption).padding(.horizontal, 12).padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule).padding(14).allowsHitTesting(false)
-            }
-        }
         .sheet(item: $model.naming) { naming in
             CollectionNameSheet(naming: naming) { model.finishNaming($0) } cancel: { model.naming = nil }
         }
-        .alert("Something went wrong", isPresented: .init(
+        // The title says what happened; a generic heading over the same sentence adds nothing.
+        .alert(model.failure ?? "", isPresented: .init(
             get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
-        } message: { Text(model.failure ?? "") }
+        }
     }
 }
 
@@ -316,15 +369,33 @@ private struct DropHint: View {
     }
 }
 
+/// Status of background work at the foot of the sidebar: a bar while a sync counts through games.
+private struct SyncStatus: View {
+    let text: String
+    let progress: Double?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let progress { ProgressView(value: progress).controlSize(.small) }
+            Text(text).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct Toast: View {
     let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Text(text)
             .font(.callout.weight(.medium))
             .padding(.horizontal, 18).padding(.vertical, 10)
             .glassEffect(.regular, in: .capsule)
             .padding(.top, 12)
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
     }
 }
 

@@ -23,6 +23,8 @@ final class LibraryModel {
     var naming: CollectionNaming?
     let installed = Installed.system
     private(set) var syncStatus: String?
+    /// How far a metadata sync is, 0 to 1; nil when nothing countable is running.
+    private(set) var syncProgress: Double?
     var notice: String?
     var failure: String?
     /// Add Games… file panel; the toolbar, empty state and File menu all open it.
@@ -201,8 +203,12 @@ final class LibraryModel {
             if retry.misses { try await sync.retryMisses() }
             if retry.steamOnly { try await sync.forgetSteamOnlyMisses() }
             let report = try await sync.syncPending { [weak self] done, total in
-                Task { @MainActor in self?.syncStatus = done < total ? "Fetching metadata \(done + 1) of \(total)…" : nil }
+                Task { @MainActor in
+                    self?.syncStatus = done < total ? "Fetching details for game \(done + 1) of \(total)" : nil
+                    self?.syncProgress = done < total ? Double(done) / Double(total) : nil
+                }
             }
+            syncProgress = nil
             let keyHint = report.waitingForKey > 0 || (Keychain.tgdbKey() == nil && report.noMatch > 0)
             syncStatus = report.stoppedEarly
                 ?? (keyHint ? "Add a TheGamesDB key in Settings for ROMs and games Steam doesn't list." : nil)
@@ -212,6 +218,7 @@ final class LibraryModel {
             }
         } catch {
             syncStatus = nil
+            syncProgress = nil
             failure = error.localizedDescription
         }
     }

@@ -32,7 +32,7 @@ struct EditSheet: View {
                 TextField("Title", text: $title)
                 TextField("Developer", text: $developer)
                 TextField("Year", text: $year, prompt: Text("e.g. 2020"))
-                if !yearValid { Text("Enter a year between 1950 and 2100.").font(.caption).foregroundStyle(.red) }
+                if !yearValid { Text("Enter a year between 1950 and 2100.").font(.subheadline).foregroundStyle(.red) }
                 TextField("Genres", text: $genres, prompt: Text("Comma separated"))
             } header: { Text("Details") }
             Section {

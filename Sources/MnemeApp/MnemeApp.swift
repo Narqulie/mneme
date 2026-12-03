@@ -35,57 +35,97 @@ struct MnemeApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1180, height: 760)
         .commands {
+            // Every toolbar and sidebar action is also here, with the same symbol.
+            // In the menu bar a symbol only shows with the title-and-icon label style.
             CommandGroup(after: .newItem) {
-                Button("Add Games…") { model.importing = true }
-                    .keyboardShortcut("o")
-                Button("Match Games Again") { Task { await model.syncMetadata(retryMisses: true) } }
+                Group {
+                    Button("New Collection…", systemImage: "rectangle.stack.badge.plus") { model.naming = .new(entryID: nil) }
+                        .keyboardShortcut("n")
+                    Divider()
+                    Button("Add Games…", systemImage: "plus") { model.importing = true }
+                        .keyboardShortcut("o")
+                    Button("Match Games Again", systemImage: "arrow.triangle.2.circlepath") {
+                        Task { await model.syncMetadata(retryMisses: true) }
+                    }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
+                }
+                .labelStyle(.titleAndIcon)
             }
-            CommandGroup(after: .toolbar) {
-                Button(model.couchMode ? "Leave Couch Mode" : "Couch Mode") { model.couchMode.toggle() }
-                    .keyboardShortcut("f", modifiers: [.command, .shift])
-            }
+            CommandGroup(after: .toolbar) { ViewCommands(model: model).labelStyle(.titleAndIcon) }
             CommandMenu("Game") { GameCommands() }
+            CommandGroup(replacing: .help) {
+                Link("Mneme Help", destination: URL(string: "https://github.com/Narqulie/mneme#readme")!)
+            }
         }
         Settings { SettingsView(model: model) }
     }
 }
 
-/// What the open game page can do. The page publishes it; the Game menu calls it, so every
-/// toolbar action on that page is also in the menu bar and reachable by keyboard.
-struct GameActions {
-    let favourite: Bool
-    let play: () -> Void
-    let toggleFavourite: () -> Void
-    let edit: () -> Void
-    let changeGame: () -> Void
+/// The open game page, published so the Game menu can list its actions and reach them by keyboard.
+struct OpenGame {
+    let game: GameItem
+    let model: LibraryModel
+    let page: GamePageActions
     let remove: () -> Void
 }
 
 extension FocusedValues {
-    @Entry var gameActions: GameActions?
+    @Entry var openGame: OpenGame?
 }
 
 private struct GameCommands: View {
-    @FocusedValue(\.gameActions) private var actions
+    @FocusedValue(\.openGame) private var open
 
     var body: some View {
-        Button("Play") { actions?.play() }
-            .keyboardShortcut(.return)
-            .disabled(actions == nil)
-        Button(actions?.favourite == true ? "Remove from Favourites" : "Add to Favourites") { actions?.toggleFavourite() }
-            .keyboardShortcut("d")
-            .disabled(actions == nil)
+        if let open {
+            GameMenuItems(game: open.game, model: open.model, place: .menuBar(open.page), remove: open.remove)
+        } else {
+            // No game page is open: the main commands stay listed, dimmed, so the menu always reads the same.
+            Group {
+                Button("Play", systemImage: "play") {}.keyboardShortcut(.return)
+                Button("Add to Favourites", systemImage: "heart") {}.keyboardShortcut("d")
+                Divider()
+                Button("Edit Details…", systemImage: "pencil") {}.keyboardShortcut("i")
+                Button("Change Game…", systemImage: "magnifyingglass") {}
+                Divider()
+                Button("Remove from Library…", systemImage: "trash") {}.keyboardShortcut(.delete)
+            }
+            .labelStyle(.titleAndIcon)
+            .disabled(true)
+        }
+    }
+}
+
+/// View menu: the open list's Sort and Filter, cover size, and couch mode.
+private struct ViewCommands: View {
+    let model: LibraryModel
+    @FocusedValue(\.libraryView) private var list
+    @AppStorage(CoverSize.key) private var size = CoverSize.standard
+
+    var body: some View {
+        Menu("Sort By", systemImage: "arrow.up.arrow.down") {
+            if let list { SortPicker(sort: list.sort) }
+        }
+        .disabled(list == nil)
+        Menu("Filter by Genre", systemImage: "line.3.horizontal.decrease") {
+            if let list { GenrePicker(genre: list.genre, genres: list.genres) }
+        }
+        .disabled(list?.genres.isEmpty != false)
         Divider()
-        Button("Edit Details…") { actions?.edit() }
-            .keyboardShortcut("i")
-            .disabled(actions == nil)
-        Button("Change Game…") { actions?.changeGame() }
-            .disabled(actions == nil)
+        Button("Zoom In", systemImage: "plus.magnifyingglass") {
+            size = min(CoverSize.range.upperBound, size + CoverSize.step)
+        }
+        .keyboardShortcut("+")
+        .disabled(size >= CoverSize.range.upperBound)
+        Button("Zoom Out", systemImage: "minus.magnifyingglass") {
+            size = max(CoverSize.range.lowerBound, size - CoverSize.step)
+        }
+        .keyboardShortcut("-")
+        .disabled(size <= CoverSize.range.lowerBound)
         Divider()
-        Button("Remove from Library…") { actions?.remove() }
-            .keyboardShortcut(.delete)
-            .disabled(actions == nil)
+        Button(model.couchMode ? "Leave Couch Mode" : "Couch Mode", systemImage: "sofa") { model.couchMode.toggle() }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+        Divider()
     }
 }
 
