@@ -6,7 +6,7 @@ import GRDB
 public struct StreamHost: Sendable, Equatable, Identifiable {
     public let uuid: String
     public let name: String
-    public let addresses: [String]   // local first; Moonlight's manual and remote addresses after it
+    public let addresses: [String]   // the local address, then one entered by hand (a VPN address, say)
     public let mac: [UInt8]?         // for Wake-on-LAN, when the client has recorded it
     public var id: String { uuid }
     /// The platform key of this host's games.
@@ -42,7 +42,7 @@ extension Moonlight {
         return rows.map { row in
             let uuid: String = row["ZUUID"]
             let name = [row["ZCUSTOMNAME"], row["ZNAME"]].compactMap { ($0 as String?) }.first { !$0.isEmpty } ?? uuid
-            let addresses = ["ZLOCALADDRESS", "ZADDRESS", "ZEXTERNALADDRESS", "ZIPV6ADDRESS"]
+            let addresses = ["ZLOCALADDRESS", "ZADDRESS"]
                 .compactMap { row.hasColumn($0) ? row[$0] as String? : nil }.filter { !$0.isEmpty }
             return StreamHost(uuid: uuid, name: name, addresses: unique(addresses),
                               mac: row.hasColumn("ZMAC") ? parseMAC(row["ZMAC"] as DatabaseValue) : nil)
@@ -56,11 +56,12 @@ extension Moonlight {
         let count = (plist["hosts.size"] as? Int) ?? Int(plist["hosts.size"] as? String ?? "") ?? 0
         return stride(from: 1, through: count, by: 1).compactMap { h in
             guard let uuid = plist["hosts.\(h).uuid"] as? String else { return nil }
-            let addresses = ["localaddress", "manualaddress", "remoteaddress", "ipv6address"]
+            // Not the remote address: on another network it is somebody else's router.
+            let addresses = ["localaddress", "manualaddress"]
                 .compactMap { plist["hosts.\(h).\($0)"] as? String }.filter { !$0.isEmpty }
             let mac = (plist["hosts.\(h).mac"] as? Data).map { [UInt8]($0) }
-            return StreamHost(uuid: uuid, name: (plist["hosts.\(h).hostname"] as? String) ?? uuid,
-                              addresses: unique(addresses), mac: mac?.count == 6 ? mac : nil)
+            return StreamHost(uuid: uuid, name: (plist["hosts.\(h).hostname"] as? String) ?? uuid, addresses: unique(addresses),
+                              mac: mac?.count == 6 && mac != [0, 0, 0, 0, 0, 0] ? mac : nil)
         }
     }
 
@@ -80,19 +81,32 @@ extension Moonlight {
 
 /// Is a host up, and waking it when it is not.
 public enum HostPower {
-    /// Sunshine answers `/serverinfo` on its HTTP port to anyone; any answer means it is up.
+    /// Sunshine answers `/serverinfo` on its HTTP port to anyone. An answer from another host
+    /// (its `uniqueid` differs) does not count. Addresses are asked at the same time.
     public static func isOnline(_ host: StreamHost, timeout: TimeInterval = 2) async -> Bool {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        for address in host.addresses {
-            let hostPart = address.contains(":") ? "[\(address)]" : address
-            guard let url = URL(string: "http://\(hostPart):47989/serverinfo"),
-                  let (_, response) = try? await session.data(from: url) else { continue }
-            if (response as? HTTPURLResponse)?.statusCode == 200 { return true }
+        return await withTaskGroup(of: Bool.self) { group in
+            for address in host.addresses {
+                group.addTask {
+                    // A bare IPv6 address needs brackets; "name:port" or "[v6]:port" is used as it is.
+                    let ipv6 = address.filter { $0 == ":" }.count > 1 && !address.hasPrefix("[")
+                    let authority = ipv6 ? "[\(address)]" : address
+                    let port = authority.contains("]:") || (!ipv6 && authority.contains(":")) ? "" : ":47989"
+                    guard let url = URL(string: "http://\(authority)\(port)/serverinfo"),
+                          let (data, response) = try? await session.data(from: url),
+                          (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+                    let body = String(decoding: data, as: UTF8.self)
+                    guard let start = body.range(of: "<uniqueid>"), let end = body.range(of: "</uniqueid>"),
+                          start.upperBound <= end.lowerBound else { return true }
+                    return body[start.upperBound..<end.lowerBound].caseInsensitiveCompare(host.uuid) == .orderedSame
+                }
+            }
+            for await up in group where up { group.cancelAll(); return true }
+            return false
         }
-        return false
     }
 
     /// The Wake-on-LAN magic packet: six 0xFF bytes, then the MAC sixteen times.

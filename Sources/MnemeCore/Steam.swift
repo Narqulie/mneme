@@ -46,10 +46,6 @@ extension SteamService {
     /// The listing whose title matches exactly after normalising, else one matching the title without an edition
     /// suffix ("Pathfinder: Wrath of the Righteous - Enhanced Edition"). The name in the details must match too,
     /// so a DLC or a reused id is never taken. Anything less is not a match.
-    func exactMatch(for title: String) async throws -> SteamGame? {
-        try await exactMatch(for: title, in: try await search(title))
-    }
-
     func exactMatch(for title: String, in hits: [SteamHit]) async throws -> SteamGame? {
         let full = TitleMatcher.normalize(title)
         let base = TitleMatcher.baseTitle(title).map(TitleMatcher.normalize)

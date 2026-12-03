@@ -103,16 +103,21 @@ public actor MetadataSync {
     /// Listings for a person to choose from, never applied automatically: Steam (Mac and streamed games)
     /// and TheGamesDB (any platform, if there is a key). Exact titles come first, then the entry's own platforms.
     public func candidates(for query: String, platform: String? = nil) async throws -> [MatchCandidate] {
+        // One source failing (a rate limit, a used-up allowance) still shows the other's results.
         var out: [MatchCandidate] = []
+        var failure: (any Error)?
         if GamePlatform.isDesktop(platform), let steam {
-            out += try await steam.search(query).map { MatchCandidate(listing: .steam($0)) }
+            do { out += try await steam.search(query).map { MatchCandidate(listing: .steam($0)) } } catch { failure = error }
         }
         if let service {
-            let search = try await service.games(named: query, platforms: nil)
-            out += search.games.map { MatchCandidate(listing: .tgdb($0, search)) }
-        } else if out.isEmpty {
+            do {
+                let search = try await service.games(named: query, platforms: nil)
+                out += search.games.map { MatchCandidate(listing: .tgdb($0, search)) }
+            } catch { failure = error }
+        } else if out.isEmpty, failure == nil {
             throw TGDBError.noKey
         }
+        if out.isEmpty, let failure { throw failure }
         let wanted = TitleMatcher.normalize(query)
         let preferred = GamePlatform.catalogPlatforms(platform)
         func rank(_ candidate: MatchCandidate) -> Int {

@@ -32,7 +32,7 @@ struct CouchMode: View {
         return out.filter { !$0.games.isEmpty }
     }
 
-    private var current: Shelf? { shelves.indices.contains(shelf) ? shelves[shelf] : shelves.first }
+    private var current: Shelf? { shelves.isEmpty ? nil : shelves[min(shelf, shelves.count - 1)] }
     private var game: GameItem? {
         guard let games = current?.games, !games.isEmpty else { return nil }
         return games[min(index, games.count - 1)]
@@ -76,14 +76,16 @@ struct CouchMode: View {
 
     private func handle(_ input: CouchInput) {
         let count = current?.games.count ?? 0
+        let shown = min(shelf, max(shelves.count - 1, 0))   // a shelf can empty out (last favourite removed)
         switch input {
         case .left: index = max(0, min(index, count - 1) - 1)
-        case .right: index = min(count - 1, index + 1)
-        case .up, .previousShelf: if shelf > 0 { shelf -= 1; index = 0 }
-        case .down, .nextShelf: if shelf < shelves.count - 1 { shelf += 1; index = 0 }
+        case .right: index = max(0, min(count - 1, index + 1))
+        case .up, .previousShelf: if shown > 0 { shelf = shown - 1; index = 0 }
+        case .down, .nextShelf: if shown < shelves.count - 1 { shelf = shown + 1; index = 0 }
         case .play: if let game { Task { await model.play(game) } }
         case .favourite: if let game { model.toggleFavourite(game) }
-        case .back, .toggle: exit()
+        case .back: exit()
+        case .toggle: break   // ContentView opens and closes couch mode
         }
     }
 
@@ -117,10 +119,11 @@ struct CouchMode: View {
     private var shelfTabs: some View {
         HStack(spacing: 10) {
             ForEach(Array(shelves.enumerated()), id: \.offset) { offset, item in
+                let lit = offset == min(shelf, shelves.count - 1)
                 Text(item.name)
-                    .font(.title3.weight(offset == shelf ? .bold : .medium))
+                    .font(.title3.weight(lit ? .bold : .medium))
                     .padding(.horizontal, 16).padding(.vertical, 8)
-                    .glassEffect(offset == shelf ? .regular.tint(.accentColor) : .regular, in: .capsule)
+                    .glassEffect(lit ? .regular.tint(.accentColor) : .regular, in: .capsule)
             }
         }
     }
@@ -225,7 +228,7 @@ final class ControllerInput {
         on(pad.buttonA, .play); on(pad.buttonB, .back); on(pad.buttonY, .favourite)
         on(pad.leftShoulder, .previousShelf); on(pad.rightShoulder, .nextShelf)
         on(pad.buttonMenu, .toggle)
-        // The stick moves one step per push, repeating every 0.2 s while held.
+        // The stick moves one step per push; while it moves further it steps again at most every 0.2 s.
         pad.leftThumbstick.valueChangedHandler = { _, x, y in
             MainActor.assumeIsolated {
                 guard max(abs(x), abs(y)) > 0.6, Date().timeIntervalSince(self.lastStickMove) > 0.2 else { return }

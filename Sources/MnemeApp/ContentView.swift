@@ -35,6 +35,7 @@ struct ContentView: View {
 
     @State private var selection: SidebarItem? = .library
     @State private var path: [Int64] = []
+    @State private var wasFullScreen = false
     @State private var search = ""
     @State private var dropTargeted = false
 
@@ -212,18 +213,25 @@ struct ContentView: View {
         .animation(.smooth(duration: 0.3), value: model.couchMode)
         .toolbarVisibility(model.couchMode ? .hidden : .automatic, for: .windowToolbar)
         .onChange(of: model.couchMode) {
-            // Couch mode fills the screen; leaving it restores the window.
-            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
-            if window.styleMask.contains(.fullScreen) != model.couchMode { window.toggleFullScreen(nil) }
+            // Couch mode fills the screen; leaving it restores the window as it was.
+            guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true })
+            else { return }
+            let full = window.styleMask.contains(.fullScreen)
+            if model.couchMode {
+                wasFullScreen = full
+                if !full { window.toggleFullScreen(nil) }
+            } else if full, !wasFullScreen {
+                window.toggleFullScreen(nil)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .couchInput)) { note in
-            if note.object as? CouchInput == .toggle, !model.couchMode { model.couchMode = true }
+            if note.object as? CouchInput == .toggle { model.couchMode.toggle() }
         }
         .task { ControllerInput.shared.start() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await model.refreshFiles() }
+            Task { await model.refreshFiles(); await model.refreshHosts() }
         }
-        .onChange(of: model.requestedGame) {
+        .onChange(of: model.requestedGame, initial: true) {
             guard let id = model.requestedGame else { return }
             model.requestedGame = nil
             search = ""
@@ -253,8 +261,8 @@ struct ContentView: View {
                 await model.syncMetadata()
             }
             Task {
-                while !Task.isCancelled {   // host status: now, then once a minute
-                    await model.refreshHosts()
+                while !Task.isCancelled {   // host status: now, then once a minute while Mneme is in front
+                    if NSApp.isActive { await model.refreshHosts() }
                     try? await Task.sleep(for: .seconds(60))
                 }
             }

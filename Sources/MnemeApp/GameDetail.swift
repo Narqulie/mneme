@@ -57,7 +57,7 @@ struct GameDetail: View {
                 }
             }
         }
-        .focusedSceneValue(\.gameActions, GameActions(
+        .focusedSceneValue(\.gameActions, model.couchMode ? nil : GameActions(
             favourite: game.favourite,
             play: { Task { await model.play(game) } },
             toggleFavourite: { model.toggleFavourite(game) },
@@ -138,7 +138,7 @@ struct GameDetail: View {
         .padding(.horizontal, 28)
     }
 
-    /// Near misses from TheGamesDB: shown, never applied without a click.
+    /// Possible Matches from Steam and TheGamesDB: shown, never applied without a click.
     private var possibleMatches: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Possible Matches").font(.title2.bold())

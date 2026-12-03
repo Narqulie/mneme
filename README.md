@@ -2,7 +2,7 @@
 
 # Mneme
 
-Mneme is a game library for macOS 26. It keeps your Mac games, your ROMs and the games your gaming PC streams through Sunshine in one window. Box art and descriptions come from TheGamesDB, and one click starts any game.
+Mneme is a game library for macOS 26. It keeps your Mac games, your Steam games, your ROMs and the games your gaming PC streams through Sunshine in one window. Box art and descriptions come from the Steam store and TheGamesDB, and one click starts any game.
 
 ![Library](docs/images/library.png)
 
@@ -22,7 +22,7 @@ Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID 
 - **Games streamed from Sunshine.** Each time Mneme starts it reads the games that [Moonlight Enhanced](https://github.com/skyhua0224/moonlight-macos-enhanced) or [Moonlight](https://moonlight-stream.org) lists for your paired PC, with Sunshine's box art. With Moonlight Enhanced, Play opens it on the host you used last and copies the game's title for its search field, because Moonlight Enhanced cannot yet be told which game to start. With Moonlight alone, Play starts the game directly (`Moonlight stream <host> <game>`). A streamed game you remove stays removed.
 - **Is the PC on?** The sidebar shows a streaming host in green when Sunshine answers. Wake (right-click the host, or on a game page) sends a Wake-on-LAN packet, and Play wakes a sleeping host first. The PC's network card needs Wake-on-LAN turned on, and macOS asks once for Local Network access.
 - **Collections.** Your own shelves next to Favourites: right-click a cover, or use More on a game page.
-- **Play time.** A session runs from Play until the game's app quits. The library opens with Continue Playing, and each game page shows its total. A stream through Moonlight Enhanced counts until you quit Moonlight Enhanced or start another game in it. Games opened in Terminal, and games still running when Mneme quits, are not counted.
+- **Play time.** A session runs from Play until the app that runs the game quits. The library opens with Continue Playing, and each game page shows its total. A stream through Moonlight Enhanced counts until you quit Moonlight Enhanced or start another game in it. Games opened in Terminal, and games still running when Mneme quits, are not counted.
 - **Spotlight and links.** Every game is in Spotlight; choosing one opens its page. `mneme://play/<title>` starts a game and `mneme://game/<title>` opens its page, so a Shortcut with Open URL can start a game.
 - **Couch mode.** View > Couch Mode (⇧⌘F), or the Menu button on a controller, fills the screen with big art and one row of covers. Use a controller or the keyboard: left and right pick a game, up and down or the shoulder buttons switch shelves, A or Return plays, Y or Space adds a favourite, B or Esc leaves.
 - **Moved games and watched folders.** A game moved or renamed on the same disk is found again, with its favourites, edits and play time. One that is gone shows Missing. Folders you watch (Settings) add their new games when Mneme starts or comes to the front.
@@ -55,11 +55,11 @@ Steam needs no key. ROMs, and games Steam doesn't list, need a TheGamesDB API ke
 
 ## What leaves your Mac
 
-Mneme sends the title of each game you add (including Sunshine entries and any app you add) to store.steampowered.com and, with a key, api.thegamesdb.net, and downloads images from their servers. On your home network it also asks your streaming PC's Sunshine whether it is up, and sends Wake-on-LAN when you ask. Nothing else is sent. It reads Moonlight Enhanced's and Moonlight's local game lists and the Steam client's app manifests, without changing them.
+Mneme sends the title of each game you add (including Sunshine entries and any app you add) to store.steampowered.com and, with a key, api.thegamesdb.net, and downloads images from their servers. While Mneme is in front it checks once a minute whether your streaming PC is on, by asking Sunshine at the addresses Moonlight saved for it, and it sends Wake-on-LAN when you ask or press Play on a sleeping PC. Nothing else is sent. It reads Moonlight Enhanced's and Moonlight's local game lists and the Steam client's app manifests, without changing them.
 
 ## Where things are kept
 
-Everything is in `~/Library/Application Support/Mneme`: `library.db` (your games, edits, favourites, launches), `catalog.db` (the TheGamesDB data Mneme has fetched) and `art/` (cached images). Removing a game from the library never deletes the game itself.
+Everything is in `~/Library/Application Support/Mneme`: `library.db` (your games, edits, favourites, collections, play sessions), `catalog.db` (the Steam and TheGamesDB data Mneme has fetched) and `art/` (cached images). Removing a game from the library never deletes the game itself.
 
 ## Build from source
 
@@ -67,7 +67,7 @@ See [docs/design.md](docs/design.md) for how storage, matching and launching wor
 
 ```bash
 swift test
-VERSION=0.1.0 scripts/bundle.sh   # builds dist/Mneme.app
+VERSION=0.4.0 scripts/bundle.sh   # builds dist/Mneme.app
 ```
 
 You need Xcode 26 or later for the macOS 26 SDK and `actool`, which compiles the Icon Composer icon in `Resources/AppIcon.icon`. For development, `MNEME_HOME=<dir>` keeps the databases elsewhere and `MNEME_TGDB_KEY` supplies the key without the Keychain.
@@ -77,9 +77,10 @@ Releases are made with [`scripts/release.sh 1.2.3`](scripts/release.sh) on a Mac
 ## Limits
 
 - Moonlight Enhanced has no way for another app to start a game, so Play stops at its host page.
-- Mneme records when you start a game, not how long you play.
-- You cannot bring a removed streamed game back from the app yet.
-- Mneme does not import Steam, GOG or Epic libraries yet.
+- Play time runs until the app that runs the game quits. An emulator or Moonlight Enhanced left open keeps counting, and so does a Mac that sleeps with the game open. Steam games and games opened in Terminal are not counted.
+- A removed streamed or Steam game cannot be brought back from the app yet. A removed app or ROM comes back when you add it again by hand.
+- Steam games are imported on every start, with no setting to turn that off. GOG and Epic libraries are not imported.
+- `mneme://play/<title>` links start a game from any app or web page that opens them, after macOS asks.
 
 ## License
 

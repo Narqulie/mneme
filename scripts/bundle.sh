@@ -31,6 +31,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.narqulie.mneme</string><key>CFBundleURLSchemes</key><array><string>mneme</string></array></dict></array>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSLocalNetworkUsageDescription</key><string>Mneme checks whether your streaming PC is on and can wake it.</string>
 </dict></plist>
 PLIST

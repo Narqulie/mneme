@@ -4,7 +4,7 @@ import MnemeCore
 import SwiftUI
 
 /// What the interface shows for one game, from library.db.
-struct GameItem: Identifiable, Hashable {
+struct GameItem: Identifiable, Hashable, Sendable {
     var entryID: Int64
     var id: Int64 { entryID }
     var matched: Bool
@@ -18,7 +18,7 @@ struct GameItem: Identifiable, Hashable {
     var genres: [String]
     var summary: String
     var path: String
-    var kind: String            // app | executable | rom | stream
+    var kind: String            // app | executable | rom | stream | steam
     var platform: String?       // nil for Mac apps; see GamePlatform
     var developer: String?
     var coverURL: URL?
@@ -116,6 +116,20 @@ final class LibraryModel {
         self.catalog = catalog
     }
 
+    private var latest: [LibraryEntry] = []
+
+    /// Builds `items` off the main thread: checking each file can stall on a sleeping disk or a dead share.
+    private func rebuildItems() async {
+        let entries = latest
+        let built = await Task.detached { () -> [GameItem] in
+            let art = GameItem.cachedArt()
+            return entries.map { GameItem(entry: $0, art: art) }
+        }.value
+        guard entries == latest else { return }   // a newer update is already being built
+        items = built
+        Spotlight.index(items)
+    }
+
     /// Keeps `items` in step with library.db for the life of the window.
     func observe() async {
         guard let pool else { return }
@@ -125,10 +139,9 @@ final class LibraryModel {
         do {
             for try await (entries, choices, shelves) in stream {
                 collections = shelves
-                let art = GameItem.cachedArt()
-                items = entries.map { GameItem(entry: $0, art: art) }
+                latest = entries
+                await rebuildItems()
                 emulators = choices
-                Spotlight.index(items)
             }
         } catch {
             failure = String(describing: error)
@@ -166,13 +179,12 @@ final class LibraryModel {
     func open(_ url: URL) async {
         guard url.scheme == "mneme", let action = url.host() else { return }
         let key = url.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let wanted = TitleMatcher.normalize(key)
-        guard let item = items.first(where: { String($0.entryID) == key })
-                ?? items.first(where: { TitleMatcher.normalize($0.title) == wanted })
-                ?? items.first(where: { TitleMatcher.normalize($0.title).hasPrefix(wanted) })
-        else { failure = "No game called \(key) in your library."; return }
-        requestedGame = item.entryID
-        if action == "play" { await play(item) }
+        // Read the library itself: on a cold launch the link arrives before `items` is filled.
+        guard let pool, let entries = try? await pool.read({ try LibraryStore.entries($0) }),
+              let entry = LibraryStore.pick(key, in: entries)
+        else { failure = key.isEmpty ? "The link names no game." : "No single game called \(key) in your library."; return }
+        requestedGame = entry.id
+        if action == "play" { await play(GameItem(entry: entry, art: GameItem.cachedArt())) }
     }
 
     /// Follows moved apps and files, then adds what is new in the watched folders. Runs at launch and
@@ -186,6 +198,7 @@ final class LibraryModel {
                 return try LibraryStore.rescanWatched(in: pool)
             }.value
             watched = try await pool.read { try LibraryStore.watchedFolders($0) }
+            await rebuildItems()   // a disk plugged in or out changes what is missing
             if result.added > 0 {
                 flash("Added \(result.added) new \(result.added == 1 ? "game" : "games") from watched folders")
                 await syncMetadata()

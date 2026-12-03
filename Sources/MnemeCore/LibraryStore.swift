@@ -6,7 +6,7 @@ public struct LibraryEntry: Sendable, Hashable, Identifiable {
     public let id: Int64
     public let title: String
     public let path: String
-    public let kind: String      // app | executable | rom | stream
+    public let kind: String      // app | executable | rom | stream | steam
     public let addedAt: Int64
     public let summary: String?
     public let year: Int?
@@ -158,7 +158,7 @@ public enum LibraryStore {
             guard let url = try? URL(resolvingBookmarkData: mark, options: [.withoutUI, .withoutMounting],
                                      bookmarkDataIsStale: &stale),
                   FileManager.default.fileExists(atPath: url.path),
-                  !url.path.contains("/.Trash/") else { continue }
+                  !url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) else { continue }
             updates.append((file.id, url.standardizedFileURL.path, (try? url.bookmarkData()) ?? mark))
         }
         var moved = 0
@@ -237,8 +237,8 @@ public enum LibraryStore {
                 let byHand = game.folder.path + "/"
                 if try Bool.fetchOne(db, sql: """
                     SELECT EXISTS(SELECT 1 FROM dismissed WHERE path = ?)
-                        OR EXISTS(SELECT 1 FROM entry_file WHERE path = ? OR substr(path, 1, ?) = ?)
-                    """, arguments: [game.path, game.path, byHand.count, byHand]) == true {
+                        OR EXISTS(SELECT 1 FROM entry_file WHERE path = ? OR instr(path, ?) = 1)
+                    """, arguments: [game.path, game.path, byHand]) == true {
                     result.skipped += 1
                     continue
                 }
@@ -309,7 +309,6 @@ public enum LibraryStore {
         try pool.write { try $0.execute(sql: "UPDATE entry SET favourite = ? WHERE id = ?", arguments: [favourite, entryID]) }
     }
 
-    /// Notes that the game was opened from Mneme. Only the start is known; how long it ran is not tracked yet.
     /// Starts a session and returns its id, for `endSession` when the game's app quits.
     @discardableResult
     public static func recordLaunch(entryID: Int64, at time: Date = Date(), in pool: DatabasePool) throws -> Int64 {
@@ -440,5 +439,22 @@ extension LibraryStore {
                 : "DELETE FROM collection_entry WHERE collection_id = ? AND entry_id = ?",
                 arguments: [collectionID, entryID])
         }
+    }
+}
+
+extension LibraryStore {
+    /// The game a `mneme://` link names: the exact title, then the title compared the way matching does,
+    /// then the only title starting with it, then an entry id. Nil when the key is empty or ambiguous.
+    public static func pick(_ key: String, in entries: [LibraryEntry]) -> LibraryEntry? {
+        let key = key.trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty else { return nil }
+        if let exact = entries.first(where: { $0.title.localizedCaseInsensitiveCompare(key) == .orderedSame }) { return exact }
+        let wanted = TitleMatcher.normalize(key)
+        if !wanted.isEmpty {
+            if let same = entries.first(where: { TitleMatcher.normalize($0.title) == wanted }) { return same }
+            let starting = entries.filter { TitleMatcher.normalize($0.title).hasPrefix(wanted) }
+            if starting.count == 1 { return starting[0] }
+        }
+        return Int64(key).flatMap { id in entries.first { $0.id == id } }
     }
 }

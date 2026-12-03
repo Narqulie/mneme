@@ -86,13 +86,13 @@ final class StubSteam: SteamService, @unchecked Sendable {
         steam.hits["Metro Exodus Enhanced Edition"] = [SteamHit(id: 1, name: "Metro Exodus"), SteamHit(id: 2, name: "Metro Exodus Enhanced Edition")]
         steam.games[1] = SteamGame(id: 1, name: "Metro Exodus")
         steam.games[2] = SteamGame(id: 2, name: "Metro Exodus Enhanced Edition")
-        #expect(try await steam.exactMatch(for: "Metro Exodus Enhanced Edition")?.id == 2)
+        #expect(try await steam.exactMatch(for: "Metro Exodus Enhanced Edition", in: steam.search("Metro Exodus Enhanced Edition"))?.id == 2)
 
         // The details name must match too: an id that turns out to be something else is passed over.
         steam.hits["Hades"] = [SteamHit(id: 3, name: "Hades"), SteamHit(id: 4, name: "Hades")]
         steam.games[3] = SteamGame(id: 3, name: "Hades - Original Soundtrack")
         steam.games[4] = SteamGame(id: 4, name: "Hades")
-        #expect(try await steam.exactMatch(for: "Hades")?.id == 4)
+        #expect(try await steam.exactMatch(for: "Hades", in: steam.search("Hades"))?.id == 4)
     }
 
     @Test func oneSourceRefusingDoesNotStopTheOther_andOfflineEndsQuietly() async throws {
@@ -202,5 +202,25 @@ final class StubSteam: SteamService, @unchecked Sendable {
         let sync = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
         #expect(try await sync.syncPending().matched == 1)
         #expect(steam.searchCalls.isEmpty)
+    }
+}
+
+
+@Suite struct LinkTests {
+    func entry(_ id: Int64, _ title: String) -> LibraryEntry {
+        LibraryEntry(id: id, title: title, path: "/\(title)", kind: "app", addedAt: 0, summary: nil, year: nil, genres: nil,
+                     developer: nil, coverSHA: nil, heroSHA: nil, matchState: nil, edited: false, favourite: false,
+                     lastPlayed: nil, platform: nil, localCover: nil)
+    }
+
+    @Test func aLinkPicksOneGameOrNone() {
+        let games = [entry(1, "Doom 3"), entry(2, "Doom Eternal"), entry(3, "2048"), entry(4, "S.T.A.L.K.E.R. 2"), entry(2048, "Hades")]
+        #expect(LibraryStore.pick("", in: games) == nil)
+        #expect(LibraryStore.pick("Doom", in: games) == nil)                // two games start with it
+        #expect(LibraryStore.pick("doom eter", in: games)?.id == 2)         // only one does
+        #expect(LibraryStore.pick("2048", in: games)?.id == 3)              // a title before an id
+        #expect(LibraryStore.pick("stalker 2", in: games)?.id == 4)
+        #expect(LibraryStore.pick("4", in: games)?.id == 4)
+        #expect(LibraryStore.pick("ゼルダ", in: games) == nil)
     }
 }
