@@ -17,6 +17,8 @@ public struct LibraryEntry: Sendable, Hashable, Identifiable {
     public let matchState: String?   // nil = no catalog match; auto | confirmed | override
     public let edited: Bool          // has local field edits
     public let favourite: Bool
+    public var status: GameStatus? = nil
+    public var statusAt: Int64? = nil    // when the status was set; for Finished, the finish date
     public let lastPlayed: Int64?    // unix time of the most recent launch from Mneme
     public var playSeconds: Int64 = 0     // all finished sessions
     public var weekSeconds: Int64 = 0     // finished sessions that started in the last 7 days
@@ -305,6 +307,23 @@ public enum LibraryStore {
         }
     }
 
+    /// Sets or clears (nil) a game's backlog status, stamped with the time.
+    public static func setStatus(_ status: GameStatus?, entryID: Int64, at time: Date = Date(), in pool: DatabasePool) throws {
+        try pool.write {
+            try $0.execute(sql: "UPDATE entry SET status = ?, status_at = ? WHERE id = ?",
+                           arguments: [status?.rawValue, status.map { _ in Int64(time.timeIntervalSince1970) }, entryID])
+        }
+    }
+
+    /// Starting a game with no status, or one on the wishlist, marks it Playing.
+    public static func markPlayingIfNew(entryID: Int64, in pool: DatabasePool) throws {
+        try pool.write {
+            try $0.execute(sql: """
+                UPDATE entry SET status = 'playing', status_at = ? WHERE id = ? AND (status IS NULL OR status = 'wishlist')
+                """, arguments: [Int64(Date().timeIntervalSince1970), entryID])
+        }
+    }
+
     public static func setFavourite(_ favourite: Bool, entryID: Int64, in pool: DatabasePool) throws {
         try pool.write { try $0.execute(sql: "UPDATE entry SET favourite = ? WHERE id = ?", arguments: [favourite, entryID]) }
     }
@@ -367,7 +386,7 @@ public enum LibraryStore {
                       AND a.sha256 IS NOT NULL ORDER BY a.id LIMIT 1) AS hero,
                    m.state AS match_state,
                    EXISTS(SELECT 1 FROM override o WHERE o.entry_id = e.id) AS edited,
-                   e.favourite,
+                   e.favourite, e.status, e.status_at,
                    (SELECT MAX(s.started_at) FROM session s WHERE s.entry_id = e.id) AS last_played,
                    (SELECT COALESCE(SUM(s.ended_at - s.started_at), 0) FROM session s
                       WHERE s.entry_id = e.id AND s.ended_at IS NOT NULL) AS play_seconds,
@@ -385,7 +404,8 @@ public enum LibraryStore {
                 id: row["id"], title: row["title"], path: row["path"], kind: row["kind"], addedAt: row["added_at"],
                 summary: row["summary"], year: row["year"], genres: row["genres"], developer: row["developer"],
                 coverSHA: row["cover"], heroSHA: row["hero"], matchState: row["match_state"], edited: row["edited"],
-                favourite: row["favourite"], lastPlayed: row["last_played"],
+                favourite: row["favourite"], status: (row["status"] as String?).flatMap(GameStatus.init(rawValue:)),
+                statusAt: row["status_at"], lastPlayed: row["last_played"],
                 playSeconds: row["play_seconds"], weekSeconds: row["week_seconds"],
                 platform: row["platform"], localCover: row["local_cover"])
         }
@@ -456,5 +476,27 @@ extension LibraryStore {
             if starting.count == 1 { return starting[0] }
         }
         return Int64(key).flatMap { id in entries.first { $0.id == id } }
+    }
+}
+
+/// Where a game stands in your backlog.
+public enum GameStatus: String, CaseIterable, Sendable, Hashable {
+    case playing, finished, dropped, wishlist
+
+    public var name: String {
+        switch self {
+        case .playing: "Playing"
+        case .finished: "Finished"
+        case .dropped: "Dropped"
+        case .wishlist: "Wishlist"
+        }
+    }
+    public var symbol: String {
+        switch self {
+        case .playing: "play.circle"
+        case .finished: "flag.checkered"
+        case .dropped: "xmark.circle"
+        case .wishlist: "star"
+        }
     }
 }

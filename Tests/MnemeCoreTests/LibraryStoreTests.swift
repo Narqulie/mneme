@@ -153,3 +153,23 @@ import Testing
         #expect(try pool.read { try LibraryStore.watchedFolders($0) }.isEmpty)
     }
 }
+
+@Suite struct StatusTests {
+    @Test func statusIsStamped_andPlayingMarksOnlyNewOrWishlistGames() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-status-\(UUID().uuidString)")
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let games = ["A", "B", "C"].enumerated().map { StreamGame(hostID: "H", hostName: "PC", appID: "\($0.offset)", name: $0.element, boxart: nil) }
+        _ = try LibraryStore.importStreams(games, into: pool)
+        let ids = Dictionary(uniqueKeysWithValues: try pool.read { try LibraryStore.entries($0) }.map { ($0.title, $0.id) })
+
+        try LibraryStore.setStatus(.finished, entryID: ids["A"]!, at: Date(timeIntervalSince1970: 1_000), in: pool)
+        try LibraryStore.setStatus(.wishlist, entryID: ids["B"]!, in: pool)
+        for id in ids.values { try LibraryStore.markPlayingIfNew(entryID: id, in: pool) }
+        let byTitle = Dictionary(uniqueKeysWithValues: try pool.read { try LibraryStore.entries($0) }.map { ($0.title, $0) })
+        #expect(byTitle["A"]?.status == .finished && byTitle["A"]?.statusAt == 1_000)   // a finished game stays finished
+        #expect(byTitle["B"]?.status == .playing && byTitle["C"]?.status == .playing)
+        try LibraryStore.setStatus(nil, entryID: ids["C"]!, in: pool)
+        #expect(try pool.read { try LibraryStore.entries($0) }.first { $0.title == "C" }?.statusAt == nil)
+    }
+}

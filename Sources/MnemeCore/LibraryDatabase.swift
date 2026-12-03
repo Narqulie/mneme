@@ -165,6 +165,13 @@ public enum LibraryDatabase {
             // Folders rescanned at launch and when Mneme comes to the front.
             try db.create(table: "watch_folder") { $0.column("path", .text).primaryKey() }
         }
+        schema.registerMigration("v10-status") { db in
+            // Backlog status and when it was set (for Finished: the finish date).
+            try db.alter(table: "entry") { table in
+                table.add(column: "status", .text)
+                table.add(column: "status_at", .integer)
+            }
+        }
         return schema
     }
 }

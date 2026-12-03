@@ -10,6 +10,8 @@ struct GameItem: Identifiable, Hashable, Sendable {
     var matched: Bool
     var edited: Bool
     var favourite: Bool
+    var status: GameStatus?
+    var statusDate: Date?
     var lastPlayed: Date?
     var playTime: TimeInterval
     var weekTime: TimeInterval
@@ -43,6 +45,8 @@ struct GameItem: Identifiable, Hashable, Sendable {
         matched = entry.isMatched
         edited = entry.edited
         favourite = entry.favourite
+        status = entry.status
+        statusDate = entry.statusAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
         lastPlayed = entry.lastPlayed.map { Date(timeIntervalSince1970: TimeInterval($0)) }
         playTime = TimeInterval(entry.playSeconds)
         weekTime = TimeInterval(entry.weekSeconds)
@@ -325,6 +329,7 @@ final class LibraryModel {
                 NSPasteboard.general.setString(name, forType: .string)
                 flash("Moonlight Enhanced is open. \(name) is copied: paste it into its search field.", for: .seconds(8))
             }
+            if let pool { try? LibraryStore.markPlayingIfNew(entryID: item.entryID, in: pool) }
             if let pool, let session = try? LibraryStore.recordLaunch(entryID: item.entryID, in: pool) {
                 track(session, app: app)
             }
@@ -372,6 +377,11 @@ final class LibraryModel {
         guard let pool else { return }
         run { try LibraryStore.setPlatform(platform.key, entryID: item.entryID, in: pool) }
         Task { await syncMetadata() }
+    }
+
+    func setStatus(_ status: GameStatus?, _ item: GameItem) {
+        guard let pool else { return }
+        run { try LibraryStore.setStatus(status, entryID: item.entryID, in: pool) }
     }
 
     func toggleFavourite(_ item: GameItem) {
@@ -528,5 +538,20 @@ struct CollectionMenu: View {
             if !model.collections.isEmpty { Divider() }
             Button("New Collection…") { model.naming = .new(entryID: game.entryID) }
         }
+    }
+}
+
+/// Backlog status for a game's menus: one check at a time, or none.
+struct StatusMenu: View {
+    let game: GameItem
+    let model: LibraryModel
+
+    var body: some View {
+        Picker("Status", systemImage: game.status?.symbol ?? "circle.dashed", selection: Binding(
+            get: { game.status }, set: { model.setStatus($0, game) })) {
+            Text("None").tag(GameStatus?.none)
+            ForEach(GameStatus.allCases, id: \.self) { Label($0.name, systemImage: $0.symbol).tag(GameStatus?.some($0)) }
+        }
+        .pickerStyle(.menu)
     }
 }

@@ -6,6 +6,7 @@ enum SidebarItem: Hashable {
     case library, favourites, recent, needsALook
     case platform(String?)   // a GamePlatform key or stream:<host>; nil for Mac apps
     case collection(Int64)
+    case status(GameStatus)
 
     var title: String {
         switch self {
@@ -15,6 +16,7 @@ enum SidebarItem: Hashable {
         case .needsALook: "Needs a Look"
         case .platform(let key): GamePlatform.displayName(key)
         case .collection: "Collection"   // ContentView shows the collection's own name
+        case .status(let status): status.name
         }
     }
     var symbol: String {
@@ -25,6 +27,7 @@ enum SidebarItem: Hashable {
         case .needsALook: "questionmark.circle"
         case .platform(let key): GamePlatform.symbol(key)
         case .collection: "rectangle.stack"
+        case .status(let status): status.symbol
         }
     }
 }
@@ -52,6 +55,7 @@ struct ContentView: View {
         case .needsALook: list = list.filter { !$0.matched }
         case .platform(let key): list = list.filter { $0.placed && $0.platform == key }
         case .recent: list = list.filter { $0.lastPlayed != nil }   // the grid sorts by last played
+        case .status(let status): list = list.filter { $0.status == status }
         case .collection(let id):
             let members = model.collections.first { $0.id == id }?.entries ?? []
             list = list.filter { members.contains($0.entryID) }
@@ -103,6 +107,7 @@ struct ContentView: View {
         case .needsALook: "Nothing needs a look"
         case .recent: "Nothing played yet"
         case .collection: "Nothing in this collection"
+        case .status(let status): "Nothing marked \(status.name)"
         default: "No games here"
         }
     }
@@ -113,6 +118,7 @@ struct ContentView: View {
         case .needsALook: "Games with no catalog match show up here."
         case .recent: "Games you start from Mneme show up here."
         case .collection: "Right-click a cover, or use More on a game page, and choose Add to Collection."
+        case .status: "Right-click a cover, or use More on a game page, and choose a Status."
         default: "Try a different search."
         }
     }
@@ -134,6 +140,15 @@ struct ContentView: View {
                             } else {
                                 row(.platform(key), count: model.items.filter { $0.placed && $0.platform == key }.count)
                             }
+                        }
+                    }
+                }
+                // Only the statuses in use, so a new library has no empty Backlog section.
+                let statuses = GameStatus.allCases.filter { status in model.items.contains { $0.status == status } }
+                if !statuses.isEmpty {
+                    Section("Backlog") {
+                        ForEach(statuses, id: \.self) { status in
+                            row(.status(status), count: model.items.filter { $0.status == status }.count)
                         }
                     }
                 }

@@ -23,7 +23,9 @@ struct CouchMode: View {
     private var shelves: [Shelf] {
         let items = model.items.filter(\.placed)
         let recent = items.filter { $0.lastPlayed != nil }.sorted { $0.lastPlayed! > $1.lastPlayed! }
-        var out = [Shelf(name: "Continue Playing", games: Array(recent.prefix(12))),
+        var out = [Shelf(name: "Playing", games: items.filter { $0.status == .playing }
+                            .sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }),
+                   Shelf(name: "Continue Playing", games: Array(recent.prefix(12))),
                    Shelf(name: "Favourites", games: items.filter(\.favourite)),
                    Shelf(name: "All Games", games: items)]
         out += model.collections.map { collection in

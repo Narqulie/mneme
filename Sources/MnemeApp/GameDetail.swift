@@ -40,6 +40,7 @@ struct GameDetail: View {
                     .tint(game.favourite ? .pink : nil)
                 Menu("More", systemImage: "ellipsis") {
                     Button("Edit Details…", systemImage: "pencil") { editing = true }
+                    StatusMenu(game: game, model: model)
                     CollectionMenu(game: game, model: model)
                     Divider()
                     Button("Reset Edits", systemImage: "arrow.uturn.backward") { model.resetEdits(game) }
@@ -88,6 +89,12 @@ struct GameDetail: View {
                             .font(.system(size: 44, weight: .heavy, design: .rounded))
                             .lineLimit(2).minimumScaleFactor(0.6)
                         Text(subtitle).font(.title3.weight(.medium)).opacity(0.85)
+                        if let status = game.status {
+                            Label(statusText(status), systemImage: status.symbol)
+                                .font(.callout.weight(.semibold))
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .glassEffect(.regular, in: .capsule)
+                        }
                     }
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.5), radius: 12, y: 2)
@@ -102,6 +109,12 @@ struct GameDetail: View {
                 }
                 .padding(.horizontal, 28).padding(.bottom, 26)
             }
+    }
+
+    private func statusText(_ status: GameStatus) -> String {
+        guard let date = game.statusDate else { return status.name }
+        let when = date.formatted(date: .abbreviated, time: .omitted)
+        return status == .finished ? "Finished \(when)" : "\(status.name) since \(when)"
     }
 
     private var subtitle: String {
