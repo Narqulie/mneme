@@ -1,7 +1,7 @@
 import MnemeCore
 import SwiftUI
 
-/// Local edits. A field you change is stored as an override and survives re-matching and re-crawls.
+/// Local edits. A field you change is stored as an override and survives Match Again; Change Game… clears it.
 /// Clearing a field returns it to the catalog value.
 struct EditSheet: View {
     let game: GameItem

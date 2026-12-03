@@ -198,3 +198,54 @@ import Testing
         #expect(try pool.read { try LibraryStore.entries($0) }.first?.coverSHA == "catalogsha")
     }
 }
+
+@Suite struct SmallStoreTests {
+    func pool() throws -> DatabasePool {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-small-\(UUID().uuidString)")
+        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
+        return try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+    }
+
+    @Test func removeMatchKeepsTheGameOutOfMatching_andEmulatorPicksRoundTrip() async throws {
+        let pool = try pool()
+        _ = try LibraryStore.importStreams([StreamGame(hostID: "H", hostName: "PC", name: "Hades", boxart: nil)], into: pool)
+        let id = try #require(try await pool.read { try LibraryStore.entries($0) }.first).id
+        try await pool.write { try $0.execute(sql: "INSERT INTO match(entry_id, catalog_game_id, confidence, state, method) VALUES (?, 1, 1, 'auto', 'title')", arguments: [id]) }
+        try LibraryStore.removeMatch(entryID: id, in: pool)
+        let unmatched = try await pool.read { try LibraryStore.entries($0) }.first?.isMatched == false
+        #expect(unmatched)
+        let steam = StubSteam()
+        steam.hits["Hades"] = [SteamHit(id: 1, name: "Hades")]
+        steam.games[1] = SteamGame(id: 1, name: "Hades")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-small-art-\(UUID().uuidString)")
+        let catalog = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("c.db"))
+        let sync = MetadataSync(service: nil, steam: steam, catalog: catalog, library: pool, artDirectory: dir, pause: .zero)
+        #expect(try await sync.syncPending().matched == 0)   // left alone until Match Games Again
+
+        try LibraryStore.setEmulator(.retroArch("snes9x"), for: "snes", in: pool)
+        try LibraryStore.setEmulator(.openEmu, for: "gba", in: pool)
+        let picks = try await pool.read { try LibraryStore.emulatorChoices($0) }
+        #expect(picks == ["snes": .retroArch("snes9x"), "gba": .openEmu])
+    }
+
+    @Test func plainLaunchPlans() throws {
+        let none = Installed(applications: [], retroArchCores: FileManager.default.temporaryDirectory)
+        #expect(try LaunchPlan.make(kind: .app, path: "/System/Applications/Chess.app", platform: nil, chosen: nil, installed: none)
+                == .open(URL(fileURLWithPath: "/System/Applications/Chess.app")))
+        #expect(throws: LaunchPlan.Failure.missingFile("/nowhere/Gone.app")) {
+            try LaunchPlan.make(kind: .app, path: "/nowhere/Gone.app", platform: nil, chosen: nil, installed: none)
+        }
+        #expect(throws: LaunchPlan.Failure.missingFile("heroic://launch/gog/1")) {
+            try LaunchPlan.make(kind: .steam, path: "heroic://launch/gog/1", platform: nil, chosen: nil, installed: none)
+        }
+    }
+
+    @Test func keyValuesKeepEscapesAndNesting() {
+        let parsed = SteamLibrary.parse(#"""
+            "libraryfolders" { "0" { "path" "C:\\Games\\Steam" "label" "" "apps" { "620" "1" } } }
+            """#)
+        let folder = parsed["libraryfolders"]?.dictionary?["0"]?.dictionary
+        #expect(folder?["path"]?.string == #"C:\Games\Steam"# && folder?["label"]?.string == "")
+        #expect(folder?["apps"]?.dictionary?["620"]?.string == "1")
+    }
+}

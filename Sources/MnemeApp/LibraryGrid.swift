@@ -97,15 +97,7 @@ struct LibraryGrid: View {
                 .ignoresSafeArea())
         // A custom bar in the safe area gets the system scroll edge effect behind it.
         .safeAreaBar(edge: .bottom) { filterBar }
-        .confirmationDialog(
-            "Remove \(removing?.title ?? "this game") from your library?",
-            isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Remove from Library", role: .destructive) { if let removing { model.remove(removing) } }
-        } message: {
-            Text("The app or file itself is not deleted. Your edits and launch history for it are.")
-        }
+        .confirmRemoval(of: $removing, model: model)
         .animation(.smooth, value: genre)
         .animation(.smooth, value: tile)
         .navigationSubtitle("\(shown.count) \(shown.count == 1 ? "game" : "games")")

@@ -13,56 +13,11 @@ public struct SyncReport: Sendable, Equatable {
     public var waitingForKey = 0
 }
 
-/// One possible catalog game for an entry, from Steam or TheGamesDB, with what a list row needs to show it.
-public struct MatchCandidate: Identifiable, Sendable {
-    public enum Listing: Sendable {
-        case tgdb(TGDBGame, TGDBSearch)
-        case steam(SteamHit)
-    }
-    let listing: Listing
-    /// Title similarity for a stored suggestion (see `TitleMatcher.similarity`); nil for search results.
-    public var score: Double?
-
-    public var id: String {
-        switch listing {
-        case .tgdb(let game, _): "tgdb:\(game.id)"
-        case .steam(let hit): "steam:\(hit.id)"
-        }
-    }
-    public var title: String {
-        switch listing {
-        case .tgdb(let game, _): game.gameTitle
-        case .steam(let hit): hit.name
-        }
-    }
-    public var platform: String {
-        switch listing {
-        case .tgdb(let game, let search): search.platforms[game.platform] ?? "Unknown platform"
-        case .steam: "Steam"
-        }
-    }
-    public var year: Int? {
-        guard case .tgdb(let game, _) = listing else { return nil }
-        return game.releaseDate.flatMap { Int($0.prefix(4)) }.flatMap { $0 > 0 ? $0 : nil }
-    }
-    public var overview: String? {
-        guard case .tgdb(let game, _) = listing else { return nil }
-        return game.overview
-    }
-    public var coverURL: URL? {
-        switch listing {
-        case .tgdb(let game, let search):
-            let art = search.boxart[game.id] ?? []
-            return (art.first { $0.side == "front" } ?? art.first).flatMap { URL(string: search.imageBase + $0.filename) }
-        case .steam(let hit): return hit.image
-        }
-    }
-}
-
 public enum RematchResult: Sendable, Equatable {
     case matched(String)
     case noMatch
     case keptManual   // the user picked this game by hand; automatic matching leaves it alone
+    case notAsked     // the source to ask was unavailable (no TheGamesDB key for a ROM, Steam busy)
 }
 
 /// Looks up library entries that have no catalog match, writes what it finds into `catalog.db`
@@ -160,8 +115,11 @@ public actor MetadataSync {
         steamPaused = false; tgdbPaused = false
         let outcome = try await apply(try await find(found.title, platform: found.platform, path: found.path), entryID: entryID,
                                       title: found.title, platform: found.platform)
-        if case .matched(let name) = outcome { return .matched(name) }
-        return .noMatch
+        switch outcome {
+        case .matched(let name): return .matched(name)
+        case .missed: return .noMatch
+        case .deferred: return .notAsked
+        }
     }
 
     /// What one lookup found.
@@ -475,24 +433,6 @@ public actor MetadataSync {
         }
     }
 
-    /// Stored suggestions for an entry, best first. Picking one with `choose` costs one lookup.
-    public static func suggestions(for entryID: Int64, in library: DatabasePool) throws -> [MatchCandidate] {
-        try library.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM suggestion WHERE entry_id = ? ORDER BY rank", arguments: [entryID])
-        }.compactMap { row in
-            let json = Data((row["game_json"] as String).utf8)
-            if row["source"] as String == "steam" {
-                return (try? JSONDecoder().decode(SteamHit.self, from: json)).map { MatchCandidate(listing: .steam($0), score: row["score"]) }
-            }
-            guard let game = try? JSONDecoder().decode(TGDBGame.self, from: json) else { return nil }
-            let cover: String? = row["cover_file"]
-            let search = TGDBSearch(
-                games: [game], imageBase: row["image_base"],
-                boxart: cover.map { [game.id: [TGDBImage(id: 0, type: "boxart", side: "front", filename: $0)]] } ?? [:],
-                platforms: (row["platform_name"] as String?).map { [game.platform: $0] } ?? [:])
-            return MatchCandidate(listing: .tgdb(game, search), score: row["score"])
-        }
-    }
 
     /// Downloads once into `art/<sha256>.<ext>`; returns the hash.
     private func cache(_ url: URL, source: String) async throws -> String {

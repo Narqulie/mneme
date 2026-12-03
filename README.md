@@ -70,7 +70,7 @@ See [docs/design.md](docs/design.md) for how storage, matching and launching wor
 
 ```bash
 swift test
-VERSION=0.4.0 scripts/bundle.sh   # builds dist/Mneme.app
+VERSION=0.5.1 scripts/bundle.sh   # builds dist/Mneme.app
 ```
 
 You need Xcode 26 or later for the macOS 26 SDK and `actool`, which compiles the Icon Composer icon in `Resources/AppIcon.icon`. For development, `MNEME_HOME=<dir>` keeps the databases elsewhere and `MNEME_TGDB_KEY` supplies the key without the Keychain.
@@ -79,7 +79,7 @@ Releases are made with [`scripts/release.sh 1.2.3`](scripts/release.sh) on a Mac
 
 ## Limits
 
-- Moonlight Enhanced has no way for another app to start a game, so Play stops at its host page.
+- Released versions of Moonlight Enhanced cannot be told which game to start, so Play stops at its host page and copies the game's name. Mneme starts the game directly once Moonlight Enhanced handles `moonlight-enhanced://launch` links ([proposed](https://github.com/skyhua0224/moonlight-macos-enhanced/issues/143)).
 - Play time runs until the app that runs the game quits. An emulator or Moonlight Enhanced left open keeps counting, and so does a Mac that sleeps with the game open. Steam and Heroic games, and games opened in Terminal, are not counted.
 - A removed streamed, Steam or Heroic game cannot be brought back from the app yet. A removed app or ROM comes back when you add it again by hand.
 - Steam and Heroic games are imported on every start, with no setting to turn that off.

@@ -19,12 +19,8 @@ public enum Keychain {
         return read(service: steamGridService)
     }
 
-    public static func setSteamGridKey(_ key: String) throws { try write(key, service: steamGridService) }
-
-    public static func setTGDBKey(_ key: String) throws { try write(key, service: tgdbService) }
-
-    /// An empty key removes the stored one.
-    private static func write(_ key: String, service: String) throws {
+    /// Stores a key for a service (`tgdbService`, `steamGridService`); an empty key removes it.
+    public static func setKey(_ key: String, service: String) throws {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let match: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -39,7 +35,7 @@ public enum Keychain {
         guard status == errSecSuccess else { throw KeychainError.status(status) }
     }
 
-    private static func read(service: String) -> String? {
+    public static func read(service: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

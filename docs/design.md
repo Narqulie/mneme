@@ -55,7 +55,7 @@ Catalog games carry the id of their source (`game.tgdb_id` or `game.steam_id`). 
 - Mac app or executable: open it.
 - Steam or Heroic game: open its `steam://` or `heroic://` link; the launcher starts it.
 - ROM: the emulator chosen for its system if still installed, else the first installed one in `GamePlatform.emulators` (standalone app, RetroArch core, OpenEmu).
-- Streamed game: Moonlight Enhanced if installed. It has no URL scheme or command line, so Mneme opens it (it shows the host used last) and copies the title for its search field. Otherwise moonlight-qt: `Moonlight stream <host uuid> <app name>`.
+- Streamed game: Moonlight Enhanced if installed. When it handles `moonlight-enhanced://launch?host=<uuid>&app=<name>` (proposed upstream as issue 143), Mneme opens that link. Released versions have no URL scheme or command line, so Mneme opens the app (it shows the host used last) and copies the title for its search field. Otherwise moonlight-qt: `Moonlight stream <host uuid> <app name>`.
 
 Apps start through Launch Services (RetroArch and moonlight-qt as a new instance with arguments), never a shell. Each launch opens a `session`; it ends when the app that runs the game quits, or when another game starts in that app. Only finished sessions count towards play time, so a game opened in Terminal, a Steam game, or one still running when Mneme quits adds nothing.
 

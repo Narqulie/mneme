@@ -70,12 +70,8 @@ struct GameDetail: View {
         .sheet(isPresented: $picking) { MatchPicker(game: game, model: model) }
         .sheet(isPresented: $changingArt) { ArtPicker(game: game, model: model) }
         .sheet(isPresented: $editing) { EditSheet(game: game, model: model) }
-        .confirmationDialog("Remove \(game.title) from your library?", isPresented: $confirmRemove,
-                            titleVisibility: .visible) {
-            Button("Remove from Library", role: .destructive) { dismiss(); model.remove(game) }
-        } message: {
-            Text("The app or file itself is not deleted. Your edits and launch history for it are.")
-        }
+        .confirmRemoval(of: Binding(get: { confirmRemove ? game : nil }, set: { if $0 == nil { confirmRemove = false } }),
+                        model: model) { dismiss() }
     }
 
     // MARK: Hero
@@ -168,20 +164,10 @@ struct GameDetail: View {
             VStack(spacing: 0) {
                 ForEach(suggestions) { candidate in
                     HStack(spacing: 14) {
-                        AsyncImage(url: candidate.coverURL) { phase in
-                            if let image = phase.image { image.resizable().scaledToFill() } else { Color.secondary.opacity(0.15) }
-                        }
-                        .frame(width: 42, height: 56)
-                        .clipShape(.rect(cornerRadius: 6))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(candidate.title).font(.headline)
-                            Text([candidate.platform, candidate.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
+                        CandidateRow(candidate: candidate)
                         Button("Use This") { Task { await model.choose(candidate, for: game) } }
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 4)
                     if candidate.id != suggestions.last?.id { Divider() }
                 }
             }

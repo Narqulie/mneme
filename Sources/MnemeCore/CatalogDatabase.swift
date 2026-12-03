@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// Game data fetched from TheGamesDB. The app writes it during matching; library.db attaches it read-only.
+/// Game data fetched from the Steam store and TheGamesDB. The app writes it during matching; library.db attaches it read-only.
 public enum CatalogDatabase {
     public static func openWriter(at url: URL) throws -> DatabasePool {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

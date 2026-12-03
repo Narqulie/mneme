@@ -72,7 +72,7 @@ struct MatchPicker: View {
     }
 }
 
-private struct CandidateRow: View {
+struct CandidateRow: View {
     let candidate: MatchCandidate
 
     var body: some View {

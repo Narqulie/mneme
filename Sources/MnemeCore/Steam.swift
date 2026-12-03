@@ -131,6 +131,13 @@ public struct SteamClient: SteamService {
     }
 }
 
-public enum SteamError: Error, Equatable {
+public enum SteamError: LocalizedError, Equatable {
     case http(Int), badResponse
+    public var errorDescription: String? {
+        switch self {
+        case .http(429): "The Steam store is busy. Try again in a few minutes."
+        case .http(let code): "The Steam store answered \(code)."
+        case .badResponse: "The Steam store sent something unexpected, or the listing is gone."
+        }
+    }
 }

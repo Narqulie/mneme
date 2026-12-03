@@ -4,7 +4,7 @@ import SwiftUI
 
 /// A command from a controller or the keyboard, whichever is in hand.
 enum CouchInput: Equatable {
-    case left, right, up, down, play, back, favourite, previousShelf, nextShelf, toggle
+    case left, right, up, down, play, back, favourite, toggle
 }
 
 /// Full-screen browsing from the sofa: big art, one row of covers, a controller or the arrow keys.
@@ -83,8 +83,8 @@ struct CouchMode: View {
         switch input {
         case .left: index = max(0, min(index, count - 1) - 1)
         case .right: index = max(0, min(count - 1, index + 1))
-        case .up, .previousShelf: if shown > 0 { shelfName = shelves[shown - 1].name; index = 0 }
-        case .down, .nextShelf: if shown < shelves.count - 1 { shelfName = shelves[shown + 1].name; index = 0 }
+        case .up: if shown > 0 { shelfName = shelves[shown - 1].name; index = 0 }
+        case .down: if shown < shelves.count - 1 { shelfName = shelves[shown + 1].name; index = 0 }
         case .play: if let game { Task { await model.play(game) } }
         case .favourite: if let game { model.toggleFavourite(game) }
         case .back: exit()
@@ -229,7 +229,7 @@ final class ControllerInput {
         }
         on(pad.dpad.left, .left); on(pad.dpad.right, .right); on(pad.dpad.up, .up); on(pad.dpad.down, .down)
         on(pad.buttonA, .play); on(pad.buttonB, .back); on(pad.buttonY, .favourite)
-        on(pad.leftShoulder, .previousShelf); on(pad.rightShoulder, .nextShelf)
+        on(pad.leftShoulder, .up); on(pad.rightShoulder, .down)
         on(pad.buttonMenu, .toggle)
         // The stick moves one step per push; while it moves further it steps again at most every 0.2 s.
         pad.leftThumbstick.valueChangedHandler = { _, x, y in

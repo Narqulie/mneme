@@ -272,7 +272,7 @@ struct ContentView: View {
         .animation(.smooth, value: model.notice)
         .task {
             Task {
-                await model.importStreams(); await model.importSteam(); await model.refreshFiles()
+                await model.importStreams(); await model.importLaunchers(); await model.refreshFiles()
                 await model.syncMetadata()
             }
             Task {
