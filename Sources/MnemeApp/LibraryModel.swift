@@ -258,22 +258,7 @@ final class LibraryModel {
             }
             let plan = try LaunchPlan.make(kind: item.kind, path: item.path, platform: item.platform,
                                            chosen: item.platform.flatMap { emulators[$0] }, installed: installed)
-            var app = try await Launcher.run(plan)
-            if app == nil, item.kind == .stream {
-                // A moonlight-enhanced:// link opens Moonlight Enhanced; follow that app for play time.
-                for _ in 0..<10 where app == nil {
-                    app = NSRunningApplication.runningApplications(withBundleIdentifier: Moonlight.enhancedBundleID).first
-                    if app == nil { try? await Task.sleep(for: .milliseconds(300)) }
-                }
-            }
-            if item.kind == .stream, case .open(let target) = plan, target.isFileURL {
-                // Moonlight Enhanced opens on its host page but cannot be told the game; hand over the name
-                // Sunshine uses, which is what its search finds (the title here may be edited or from the catalog).
-                let name = StreamAddress(item.path)?.app ?? item.title
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(name, forType: .string)
-                flash("Moonlight Enhanced is open. \(name) is copied: paste it into its search field.", for: .seconds(8))
-            }
+            let app = try await Launcher.run(plan)
             if let pool { try? LibraryStore.markPlayingIfNew(entryID: item.entryID, in: pool) }
             if let pool, let session = try? LibraryStore.recordLaunch(entryID: item.entryID, in: pool) {
                 track(session, app: app)
@@ -284,7 +269,7 @@ final class LibraryModel {
     }
 
     /// Open sessions by the process that runs them. A session ends when that app quits, or when another
-    /// game starts in the same app (Moonlight Enhanced, OpenEmu: one game at a time). A game opened in
+    /// game starts in the same app (Moonlight, OpenEmu: one game at a time). A game opened in
     /// Terminal, or one still running when Mneme quits, gets no end and does not count towards play time.
     private var openSessions: [pid_t: [Int64]] = [:]
     private var quitObserver: NSObjectProtocol?

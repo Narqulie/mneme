@@ -70,8 +70,7 @@ import Testing
         }
     }
 
-    @Test func streamedGamesComeFromBothMoonlightClients_onceEach() throws {
-        // moonlight-qt: flat Qt preferences.
+    @Test func streamedGamesComeFromMoonlight_onceEach() throws {
         let plist: [String: Any] = [
             "hosts.size": 1, "hosts.1.uuid": "ABCD", "hosts.1.hostname": "GamingPC",
             "hosts.1.apps.size": 3,
@@ -84,50 +83,30 @@ import Testing
         try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: prefs)
         let qtArt = try touch("qt/ABCD/3.png")
 
-        // Moonlight Enhanced: its Core Data tables, with a custom host name and one game both clients know.
-        let store = temp.appendingPathComponent("Moonlight_macOS.sqlite")
-        try DatabaseQueue(path: store.path).write { db in
-            try db.execute(sql: """
-                CREATE TABLE ZHOST (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZNAME TEXT, ZCUSTOMNAME TEXT);
-                CREATE TABLE ZAPP (Z_PK INTEGER PRIMARY KEY, ZHOST INTEGER, ZID TEXT, ZNAME TEXT, ZHIDDEN INTEGER);
-                INSERT INTO ZHOST VALUES (1, 'ABCD', 'DESKTOP-1', 'Living Room');
-                INSERT INTO ZAPP VALUES (1, 1, '1', 'Cyberpunk 2077', 0), (2, 1, '9', 'Teardown', 0), (3, 1, '7', 'Hidden', 1);
-                """)
-        }
-        let enhancedArt = try touch("enhanced/ABCD/1.png")
-
-        let sources = Moonlight.Sources(qtPreferences: prefs, qtBoxart: temp.appendingPathComponent("qt"),
-                                        enhancedStore: store, enhancedBoxart: temp.appendingPathComponent("enhanced"))
+        let sources = Moonlight.Sources(preferences: prefs, boxart: temp.appendingPathComponent("qt"))
         let games = Moonlight.games(from: sources)
-        #expect(games.map(\.name) == ["Cyberpunk 2077", "Teardown", "The Witcher 3: Wild Hunt"])
-        #expect(games[0].boxart == enhancedArt && games[0].hostName == "Living Room")   // Enhanced wins
-        #expect(games[2].boxart == qtArt && games[2].hostName == "Living Room")   // one PC, one name
+        #expect(games.map(\.name) == ["Cyberpunk 2077", "The Witcher 3: Wild Hunt"])   // the hidden one is left out
+        #expect(games[1].boxart == qtArt && games[1].hostName == "GamingPC")
 
-        let address = games[2].address
+        let address = games[1].address
         #expect(StreamAddress(address.path)?.app == "The Witcher 3: Wild Hunt")   // survives the colon and spaces
-        #expect(!address.path.contains("Living"))                                 // the host name is not in the path
+        #expect(!address.path.contains("GamingPC"))                                 // the host name is not in the path
     }
 
-    @Test func streamPlanOpensMoonlightEnhanced_elseStartsTheGameWithMoonlight() throws {
+    @Test func streamPlanStartsTheGameWithMoonlight() throws {
         let path = StreamAddress(host: "ABCD", hostName: "GamingPC", app: "Teardown").path
         let apps = temp.appendingPathComponent("Applications")
         var registered: [String: URL] = [:]   // what Launch Services would find by bundle id
-        var launchLinks = false
         func plan() throws -> LaunchPlan {
-            let known = registered, links = launchLinks
-            let installed = Installed(applications: [apps], retroArchCores: temp, byBundleID: { known[$0] },
-                                      opensScheme: { $0 == "moonlight-enhanced" && links })
+            let known = registered
+            let installed = Installed(applications: [apps], retroArchCores: temp, byBundleID: { known[$0] })
             return try LaunchPlan.make(kind: .stream, path: path, platform: "stream:GamingPC", chosen: nil, installed: installed)
         }
         #expect(throws: LaunchPlan.Failure.noMoonlight) { try plan() }
         _ = try touch("Applications/Moonlight.app/Contents/Info.plist")   // some other app named Moonlight
         #expect(throws: LaunchPlan.Failure.noMoonlight) { try plan() }
-        registered[Moonlight.qtBundleID] = apps.appendingPathComponent("Moonlight.app")
+        registered[Moonlight.bundleID] = apps.appendingPathComponent("Moonlight.app")
         #expect(try plan() == .launch(app: apps.appendingPathComponent("Moonlight.app"), arguments: ["stream", "ABCD", "Teardown"]))
-        registered[Moonlight.enhancedBundleID] = URL(fileURLWithPath: "/Elsewhere/MoonlightEnhanced.app")
-        #expect(try plan() == .open(URL(fileURLWithPath: "/Elsewhere/MoonlightEnhanced.app")))
-        launchLinks = true   // a Moonlight Enhanced that takes moonlight-enhanced://launch links
-        #expect(try plan() == .open(URL(string: "moonlight-enhanced://launch?host=ABCD&app=Teardown")!))
     }
 
     @Test func streamImportAddsOnce_followsAHostRename_andARemovedGameStaysRemoved() throws {
@@ -174,7 +153,7 @@ import Testing
 @Suite struct HostTests {
     let temp = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-hosts-\(UUID().uuidString)")
 
-    @Test func hostsMergeBothClients_andTheWakePacketIsStandard() async throws {
+    @Test func hostsComeFromMoonlight_andTheWakePacketIsStandard() async throws {
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
         let mac: [UInt8] = [0x04, 0x9F, 0xA4, 0x04, 0x9A, 0x00]
         let plist: [String: Any] = ["hosts.size": 1, "hosts.1.uuid": "ABCD", "hosts.1.hostname": "DESKTOP-1",
@@ -182,19 +161,11 @@ import Testing
                                     "hosts.1.mac": Data(mac)]
         let prefs = temp.appendingPathComponent("moonlight.plist")
         try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: prefs)
-        let store = temp.appendingPathComponent("Moonlight_macOS.sqlite")
-        try await DatabaseQueue(path: store.path).write { db in
-            try db.execute(sql: """
-                CREATE TABLE ZHOST (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZNAME TEXT, ZCUSTOMNAME TEXT, ZLOCALADDRESS TEXT, ZMAC TEXT);
-                INSERT INTO ZHOST VALUES (1, 'abcd', 'DESKTOP-1', 'GamingPC', '127.0.0.1', '');
-                """)
-        }
-        let sources = Moonlight.Sources(qtPreferences: prefs, qtBoxart: temp, enhancedStore: store, enhancedBoxart: temp)
+        let sources = Moonlight.Sources(preferences: prefs, boxart: temp)
         let hosts = Moonlight.hosts(from: sources)
         #expect(hosts.count == 1)
-        #expect(hosts[0].name == "GamingPC" && hosts[0].platform == "stream:GamingPC")
-        #expect(hosts[0].addresses == ["127.0.0.1", "100.64.0.9"] && hosts[0].mac == mac)   // MAC from moonlight-qt
-        #expect(Moonlight.parseMAC(DatabaseValue(value: "04:9f:a4:04:9a:00")!) == mac)
+        #expect(hosts[0].name == "DESKTOP-1" && hosts[0].platform == "stream:DESKTOP-1")
+        #expect(hosts[0].addresses == ["127.0.0.1", "100.64.0.9"] && hosts[0].mac == mac)
 
         let packet = HostPower.magicPacket(mac)
         #expect(packet.count == 102 && packet.prefix(6).allSatisfy { $0 == 0xFF } && Array(packet[96...]) == mac)

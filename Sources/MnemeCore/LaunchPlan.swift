@@ -22,13 +22,9 @@ public struct Installed: Sendable {
     public var retroArchCores: URL
     /// Finds an app by bundle id wherever Launch Services knows it.
     public var byBundleID: @Sendable (String) -> URL?
-    /// Whether some app opens links with this scheme (Moonlight Enhanced builds with `moonlight-enhanced://`).
-    public var opensScheme: @Sendable (String) -> Bool
 
-    public init(applications: [URL], retroArchCores: URL, byBundleID: @escaping @Sendable (String) -> URL? = { _ in nil },
-                opensScheme: @escaping @Sendable (String) -> Bool = { _ in false }) {
-        self.applications = applications; self.retroArchCores = retroArchCores
-        self.byBundleID = byBundleID; self.opensScheme = opensScheme
+    public init(applications: [URL], retroArchCores: URL, byBundleID: @escaping @Sendable (String) -> URL? = { _ in nil }) {
+        self.applications = applications; self.retroArchCores = retroArchCores; self.byBundleID = byBundleID
     }
 
     public static var system: Installed {
@@ -38,9 +34,6 @@ public struct Installed: Sendable {
             retroArchCores: home.appendingPathComponent("Library/Application Support/RetroArch/cores"),
             byBundleID: { id in
                 (LSCopyApplicationURLsForBundleIdentifier(id as CFString, nil)?.takeRetainedValue() as? [URL])?.first
-            },
-            opensScheme: { scheme in
-                URL(string: "\(scheme)://x").flatMap { LSCopyDefaultApplicationURLForURL($0 as CFURL, .all, nil)?.takeRetainedValue() } != nil
             })
     }
 
@@ -54,11 +47,8 @@ public struct Installed: Sendable {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
-    /// Moonlight Enhanced, found by its bundle id (its bundle is named MoonlightEnhanced).
-    public var moonlightEnhanced: URL? { byBundleID(Moonlight.enhancedBundleID) ?? app("MoonlightEnhanced") }
-
-    /// moonlight-qt, by bundle id: other apps named Moonlight.app do not take the `stream` command.
-    public var moonlightQt: URL? { byBundleID(Moonlight.qtBundleID) }
+    /// Moonlight, by bundle id: other apps named Moonlight.app do not take the `stream` command.
+    public var moonlight: URL? { byBundleID(Moonlight.bundleID) }
 
     public func isAvailable(_ emulator: Emulator) -> Bool {
         switch emulator {
@@ -79,7 +69,7 @@ public struct Installed: Sendable {
 public enum LaunchPlan: Equatable, Sendable {
     case open(URL)                                  // a Mac app or executable
     case openWith(file: URL, app: URL)              // a ROM opened by a standalone emulator or OpenEmu
-    case launch(app: URL, arguments: [String])      // RetroArch with a core, moonlight-qt stream: a new instance
+    case launch(app: URL, arguments: [String])      // RetroArch with a core, a Moonlight stream: a new instance
 
     public enum Failure: LocalizedError, Equatable {
         case missingFile(String), noPlatform, noEmulator(String), noMoonlight
@@ -88,7 +78,7 @@ public enum LaunchPlan: Equatable, Sendable {
             case .missingFile(let path): "The file is gone: \(path)"
             case .noPlatform: "Choose which system this game is for first."
             case .noEmulator(let platform): "No emulator for \(platform) is installed. Install RetroArch with a core for it, OpenEmu, or a standalone emulator."
-            case .noMoonlight: "Streaming needs Moonlight Enhanced or Moonlight, paired with the host."
+            case .noMoonlight: "Streaming needs Moonlight (moonlight-stream.org), paired with the host."
             }
         }
     }
@@ -98,17 +88,7 @@ public enum LaunchPlan: Equatable, Sendable {
         switch kind {
         case .stream:
             guard let stream = StreamAddress(path) else { throw Failure.missingFile(path) }
-            // A Moonlight Enhanced that takes launch links starts the game itself. Older ones cannot be told which
-            // game to start, so they open on their own home page (the host used last). moonlight-qt starts it directly.
-            if let enhanced = installed.moonlightEnhanced {
-                var link = URLComponents()
-                link.scheme = "moonlight-enhanced"
-                link.host = "launch"
-                link.queryItems = [URLQueryItem(name: "host", value: stream.host), URLQueryItem(name: "app", value: stream.app)]
-                if installed.opensScheme("moonlight-enhanced"), let url = link.url { return .open(url) }
-                return .open(enhanced)
-            }
-            guard let moonlight = installed.moonlightQt else { throw Failure.noMoonlight }
+            guard let moonlight = installed.moonlight else { throw Failure.noMoonlight }
             return .launch(app: moonlight, arguments: ["stream", stream.host, stream.app])
         case .steam, .heroic:
             // The launcher starts it (Steam: overlay and cloud saves); it says itself when it is missing.

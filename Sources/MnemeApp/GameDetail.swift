@@ -203,17 +203,11 @@ struct GameDetail: View {
             }
             Divider()
         }
-        if model.installed.moonlightEnhanced != nil {
-            Label("Streams from \(game.platformName) with Moonlight Enhanced", systemImage: "play.tv")
-            Text(model.installed.opensScheme("moonlight-enhanced")
-                 ? "Play starts it in Moonlight Enhanced."
-                 : "Play opens Moonlight Enhanced and copies the title for its search field.")
-                .font(.callout).foregroundStyle(.secondary)
-        } else if model.installed.moonlightQt != nil {
+        if model.installed.moonlight != nil {
             Label("Streams from \(game.platformName) with Moonlight", systemImage: "play.tv")
         } else {
             Label("Streams from \(game.platformName)", systemImage: "play.tv")
-            Text("Install Moonlight Enhanced or Moonlight and pair it with \(game.platformName) to play.")
+            Text("Install Moonlight and pair it with \(game.platformName) to play.")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
