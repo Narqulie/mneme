@@ -14,9 +14,12 @@ final class LibraryModel {
     /// Emulator picked per platform key; platforms without a pick use the first installed one.
     private(set) var emulators: [String: Emulator] = [:]
     private(set) var collections: [GameCollection] = []
-    /// Sunshine hosts the Moonlight clients know, and whether each answered the last check (by platform key).
+    /// Sunshine hosts Moonlight knows, and whether each answered the last check (by platform key).
     private(set) var hosts: [StreamHost] = []
     private(set) var watched: [String] = []
+    /// Games removed by hand that Settings can bring back.
+    private(set) var removed: [RemovedGame] = []
+    static let importSteamKey = "importSteam", importHeroicKey = "importHeroic"
     private var lastRescan = Date.distantPast
     private(set) var hostOnline: [String: Bool] = [:]
     /// A name being asked for: a new collection (with the game that asked, if any) or a rename.
@@ -61,11 +64,13 @@ final class LibraryModel {
     func observe() async {
         guard let pool else { return }
         let stream = ValueObservation.tracking { db in
-            (try LibraryStore.entries(db), try LibraryStore.emulatorChoices(db), try LibraryStore.collections(db))
+            (try LibraryStore.entries(db), try LibraryStore.emulatorChoices(db), try LibraryStore.collections(db),
+             try LibraryStore.removed(db))
         }.values(in: pool)
         do {
-            for try await (entries, choices, shelves) in stream {
+            for try await (entries, choices, shelves, gone) in stream {
                 collections = shelves
+                removed = gone
                 latest = entries
                 await rebuildItems()
                 emulators = choices
@@ -141,19 +146,47 @@ final class LibraryModel {
         Task { await refreshFiles() }
     }
 
-    /// Brings in games installed through Steam and through Heroic (GOG, Epic). Silent when neither is there.
+    /// Brings in games installed through Steam and through Heroic (GOG, Epic), each unless turned off in Settings.
+    /// Silent when neither is there.
     func importLaunchers() async {
         guard let pool else { return }
+        let defaults = UserDefaults.standard
+        let steamOn = defaults.bool(forKey: Self.importSteamKey), heroicOn = defaults.bool(forKey: Self.importHeroicKey)
         do {
             let (steam, heroic) = try await Task.detached {
-                (try LibraryStore.importSteam(SteamLibrary.installed(), into: pool),
-                 try LibraryStore.importHeroic(HeroicLibrary.installed(), into: pool))
+                (steamOn ? try LibraryStore.importSteam(SteamLibrary.installed(), into: pool) : AddResult(),
+                 heroicOn ? try LibraryStore.importHeroic(HeroicLibrary.installed(), into: pool) : AddResult())
             }.value
             let parts = [(steam.added, "Steam"), (heroic.added, "Heroic")].filter { $0.0 > 0 }
                 .map { "\($0.0) \($0.0 == 1 ? "game" : "games") from \($0.1)" }
             if !parts.isEmpty { flash("Added " + parts.joined(separator: " and ")) }
         } catch {
             failure = error.localizedDescription
+        }
+    }
+
+    /// Brings a removed game back: a file is added again; a Moonlight, Steam or Heroic game is imported
+    /// again whatever the import switches say, since it was asked for by name.
+    func restore(_ game: RemovedGame) {
+        guard let pool else { return }
+        Task {
+            do {
+                let added = try await Task.detached { () -> Int in
+                    try LibraryStore.restore(path: game.path, in: pool)
+                    if game.isFile { return try LibraryStore.add(urls: [URL(fileURLWithPath: game.path)], to: pool).added }
+                    if StreamAddress(game.path) != nil {
+                        return try LibraryStore.importStreams(Moonlight.games().filter { $0.address.path == game.path }, into: pool).added
+                    }
+                    if game.path.hasPrefix("steam://") {
+                        return try LibraryStore.importSteam(SteamLibrary.installed().filter { $0.path == game.path }, into: pool).added
+                    }
+                    return try LibraryStore.importHeroic(HeroicLibrary.installed().filter { $0.path == game.path }, into: pool).added
+                }.value
+                if added > 0 { flash("\(game.title) is back in the library"); await syncMetadata() }
+                else { flash("\(game.title) is not installed or listed any more, so there is nothing to bring back.", for: .seconds(6)) }
+            } catch {
+                failure = error.localizedDescription
+            }
         }
     }
 

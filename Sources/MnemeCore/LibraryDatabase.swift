@@ -181,6 +181,10 @@ public enum LibraryDatabase {
                 table.primaryKey(["entry_id", "kind"])
             }
         }
+        schema.registerMigration("v12-dismissed-title") { db in
+            // The name shown in Settings > Removed Games. Rows from before have none; the path stands in.
+            try db.alter(table: "dismissed") { $0.add(column: "title", .text) }
+        }
         return schema
     }
 }

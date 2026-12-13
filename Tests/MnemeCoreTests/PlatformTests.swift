@@ -175,3 +175,38 @@ import Testing
         #expect(throws: HostPower.WakeError.noMAC("X")) { try HostPower.wake(nobody) }
     }
 }
+
+@Suite struct RemovedGameTests {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-removed-\(UUID().uuidString)")
+
+    @Test func aRemovedGameIsListedByNameUntilRestored_andOneWhoseFileIsGoneIsNot() throws {
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        _ = try CatalogDatabase.openWriter(at: temp.appendingPathComponent("catalog.db"))
+        let pool = try LibraryDatabase.open(at: temp.appendingPathComponent("library.db"),
+                                            catalogURL: temp.appendingPathComponent("catalog.db"))
+        let stream = [StreamGame(hostID: "ABCD", hostName: "PC", name: "Teardown", boxart: nil)]
+        _ = try LibraryStore.importStreams(stream, into: pool)
+        let rom = temp.appendingPathComponent("Roms/SNES/Zelda.sfc")
+        try FileManager.default.createDirectory(at: rom.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: rom)
+        _ = try LibraryStore.add(urls: [rom], to: pool)
+        for entry in try pool.read({ try LibraryStore.entries($0) }) { try LibraryStore.remove(entryID: entry.id, in: pool) }
+
+        var removed = try pool.read { try LibraryStore.removed($0) }
+        #expect(removed.map(\.title) == ["Teardown", "Zelda"])
+
+        try LibraryStore.restore(path: removed[0].path, in: pool)
+        #expect(try LibraryStore.importStreams(stream, into: pool).added == 1)   // the import takes it again
+        removed = try pool.read { try LibraryStore.removed($0) }
+        #expect(removed.map(\.title) == ["Zelda"])
+
+        try FileManager.default.removeItem(at: rom)
+        #expect(try pool.read { try LibraryStore.removed($0) }.isEmpty)           // nothing to bring back
+    }
+
+    @Test func rowsFromBeforeTitlesWereKeptAreNamedByTheirPath() {
+        #expect(RemovedGame(path: "moonlight://ABCD/Teardown", title: nil).title == "Teardown")
+        #expect(RemovedGame(path: "steam://rungameid/42", title: nil).title == "Steam game 42")
+        #expect(RemovedGame(path: "/Games/Hades.app", title: nil).title == "Hades")
+    }
+}

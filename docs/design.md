@@ -57,7 +57,9 @@ Catalog games carry the id of their source (`game.tgdb_id` or `game.steam_id`). 
 - ROM: the emulator chosen for its system if still installed, else the first installed one in `GamePlatform.emulators` (standalone app, RetroArch core, OpenEmu).
 - Streamed game: Moonlight, which starts it directly: `Moonlight stream <host uuid> <app name>`.
 
-Apps start through Launch Services (RetroArch and moonlight-qt as a new instance with arguments), never a shell. Each launch opens a `session`; it ends when the app that runs the game quits, or when another game starts in that app. Only finished sessions count towards play time, so a game opened in Terminal, a Steam game, or one still running when Mneme quits adds nothing.
+Apps start through Launch Services (RetroArch and moonlight-qt as a new instance with arguments), never a shell. Each launch opens a `session`; it ends when the app that runs the game quits, or when another game starts in that app. Only finished sessions count towards play time, so a game opened in Terminal, or one still running when Mneme quits, adds nothing.
+
+`dismissed(path, title)` holds games removed by hand. Settings > Library lists them (a file that is gone is left out) and Restore deletes the row, then adds the game again: a file through `add`, a Moonlight, Steam or Heroic game through its importer, whatever the import switches say. The switches (`importSteam`, `importHeroic` in UserDefaults, on by default) only stop the automatic import at start and when Mneme comes to the front.
 
 ## Interface
 

@@ -10,6 +10,7 @@ struct MnemeApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     init() {
+        UserDefaults.standard.register(defaults: [LibraryModel.importSteamKey: true, LibraryModel.importHeroicKey: true])
         do {
             // Catalog first: library.db attaches it.
             let catalog = try CatalogDatabase.openWriter(at: MnemePaths.catalogDB)

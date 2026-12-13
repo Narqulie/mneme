@@ -132,10 +132,24 @@ public enum LibraryStore {
             // A streamed, Steam or watched-folder game would come back with the next import or rescan;
             // remember it was removed. Adding it again by hand clears this.
             try db.execute(sql: """
-                INSERT OR IGNORE INTO dismissed(path) SELECT path FROM entry_file WHERE entry_id = ?
+                INSERT OR REPLACE INTO dismissed(path, title)
+                SELECT f.path, COALESCE(\(edit(.title)), e.title)
+                FROM entry_file f JOIN entry e ON e.id = f.entry_id WHERE f.entry_id = ?
                 """, arguments: [entryID])
             try db.execute(sql: "DELETE FROM entry WHERE id = ?", arguments: [entryID])
         }
+    }
+
+    /// Games removed by hand that can still be brought back, by name. A file that is gone cannot be.
+    public static func removed(_ db: Database) throws -> [RemovedGame] {
+        try Row.fetchAll(db, sql: "SELECT path, title FROM dismissed").map { RemovedGame(path: $0["path"], title: $0["title"]) }
+            .filter { !$0.isFile || FileManager.default.fileExists(atPath: $0.path) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    /// Lets imports and rescans bring a removed game back. The caller adds it.
+    public static func restore(path: String, in pool: DatabasePool) throws {
+        try pool.write { try $0.execute(sql: "DELETE FROM dismissed WHERE path = ?", arguments: [path]) }
     }
 
     private static func edit(_ field: EditableField) -> String {

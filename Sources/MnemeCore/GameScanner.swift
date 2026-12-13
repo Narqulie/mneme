@@ -12,6 +12,9 @@ public struct AddResult: Sendable, Equatable {
     public var added = 0
     public var skipped = 0   // already in the library
     public var ignored = 0   // not an app, executable or ROM
+    public init(added: Int = 0, skipped: Int = 0, ignored: Int = 0) {
+        self.added = added; self.skipped = skipped; self.ignored = ignored
+    }
 }
 
 public enum GameScanner {

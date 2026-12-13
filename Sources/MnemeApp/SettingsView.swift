@@ -20,9 +20,19 @@ struct SettingsView: View {
 private struct LibrarySettings: View {
     let model: LibraryModel
     @State private var choosingFolder = false
+    @AppStorage(LibraryModel.importSteamKey) private var importSteam = true
+    @AppStorage(LibraryModel.importHeroicKey) private var importHeroic = true
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Add installed Steam games", isOn: $importSteam)
+                Toggle("Add installed Heroic games (GOG, Epic)", isOn: $importHeroic)
+            } header: {
+                Text("Launchers")
+            } footer: {
+                Text("Checked each time Mneme starts or comes to the front. Games already in the library stay when a switch is off.")
+            }
             Section {
                 ForEach(model.watched, id: \.self) { path in
                     HStack {
@@ -38,8 +48,30 @@ private struct LibrarySettings: View {
             } footer: {
                 Text("New games in these folders are added when Mneme starts or comes to the front. Removing a game from the library keeps it out.")
             }
+            if !model.removed.isEmpty {
+                Section {
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            ForEach(model.removed) { game in
+                                HStack {
+                                    Text(game.title).lineLimit(1)
+                                    Spacer()
+                                    Button("Restore") { model.restore(game) }
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 160)
+                } header: {
+                    Text("Removed Games")
+                } footer: {
+                    Text("Games you removed stay out of imports and watched folders. Restore adds one back.")
+                }
+            }
         }
         .formStyle(.grouped)
+        .onChange(of: importSteam) { _, on in if on { Task { await model.importLaunchers() } } }
+        .onChange(of: importHeroic) { _, on in if on { Task { await model.importLaunchers() } } }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { model.setWatched(true, url) }
         }
