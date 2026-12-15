@@ -200,6 +200,7 @@ struct GameDetail: View {
                 if online == false, host.mac != nil {
                     Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
                 }
+                Button("Stream Desktop", systemImage: "display") { Task { await model.streamDesktop(host) } }
             }
             Divider()
         }

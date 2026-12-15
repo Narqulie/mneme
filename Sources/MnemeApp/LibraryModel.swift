@@ -202,6 +202,17 @@ final class LibraryModel {
 
     func host(for platform: String?) -> StreamHost? { hosts.first { $0.platform == platform } }
 
+    /// Streams the host's Sunshine "Desktop" app, to start a game by hand when its menu entry will not launch.
+    func streamDesktop(_ host: StreamHost) async {
+        do {
+            if hostOnline[host.platform] == false, host.mac != nil { try? HostPower.wake(host) }
+            guard let moonlight = installed.moonlight else { throw LaunchPlan.Failure.noMoonlight }
+            _ = try await Launcher.run(.launch(app: moonlight, arguments: ["stream", host.uuid, "Desktop"]))
+        } catch {
+            failure = "Can't stream the desktop of \(host.name). \(error.localizedDescription)"
+        }
+    }
+
     func wake(_ host: StreamHost) {
         do {
             try HostPower.wake(host)

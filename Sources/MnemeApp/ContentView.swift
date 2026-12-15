@@ -127,6 +127,7 @@ struct ContentView: View {
                 if host.mac != nil, online == false {
                     Button("Wake \(host.name)", systemImage: "power") { model.wake(host) }
                 }
+                Button("Stream Desktop", systemImage: "display") { Task { await model.streamDesktop(host) } }
                 Button("Check Again", systemImage: "arrow.clockwise") { Task { await model.refreshHosts() } }
             }
             .labelStyle(.titleAndIcon)
