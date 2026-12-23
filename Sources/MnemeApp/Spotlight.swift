@@ -7,15 +7,19 @@ import UniformTypeIdentifiers
 enum Spotlight {
     static let domain = "games"
     static weak var model: LibraryModel?
-    private static var indexed: Int?
+    /// What Spotlight has, by game: a hash of the fields below. Nil until the first pass of this launch, which starts over.
+    private static var indexed: [Int64: Int]?
 
     static func index(_ items: [GameItem]) {
-        var hasher = Hasher()
-        for item in items { hasher.combine(item.entryID); hasher.combine(item.title); hasher.combine(item.coverURL) }
-        let signature = hasher.finalize()
-        guard signature != indexed else { return }
-        indexed = signature
-        let searchable = items.map { item in
+        let current = Dictionary(uniqueKeysWithValues: items.map { item in
+            (item.entryID, [item.title, item.platformName, item.year.map(String.init) ?? "", item.summary,
+                            item.coverURL?.path ?? "", item.genres.joined(separator: ",")].hashValue)
+        })
+        let known = indexed ?? [:]
+        let gone = known.keys.filter { current[$0] == nil }.map(identifier)
+        let startOver = indexed == nil
+        indexed = current
+        let searchable = items.filter { known[$0.entryID] != current[$0.entryID] }.map { item in
             let attributes = CSSearchableItemAttributeSet(contentType: .item)
             attributes.title = item.title
             attributes.displayName = item.title
@@ -26,8 +30,11 @@ enum Spotlight {
             return CSSearchableItem(uniqueIdentifier: identifier(item.entryID), domainIdentifier: domain, attributeSet: attributes)
         }
         let index = CSSearchableIndex.default()
-        index.deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in
-            index.indexSearchableItems(searchable)
+        if startOver {
+            index.deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in index.indexSearchableItems(searchable) }
+        } else {
+            if !gone.isEmpty { index.deleteSearchableItems(withIdentifiers: gone) }
+            if !searchable.isEmpty { index.indexSearchableItems(searchable) }
         }
     }
 
