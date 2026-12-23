@@ -45,11 +45,19 @@ public enum GameScanner {
                 found.append(rom(item, platform))
             }
         }
-        return found
+        let discs = Set(found.filter { $0.url.pathExtension.lowercased() == "m3u" }.flatMap { listedDiscs($0.url) })
+        return discs.isEmpty ? found : found.filter { !discs.contains($0.url.standardizedFileURL.path) }
+    }
+
+    /// The disc images an .m3u playlist names, one per line, relative to the playlist. The playlist is the game.
+    static func listedDiscs(_ playlist: URL) -> [String] {
+        guard let text = try? String(contentsOf: playlist, encoding: .utf8) else { return [] }
+        return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .map { URL(fileURLWithPath: $0, relativeTo: playlist.deletingLastPathComponent()).standardizedFileURL.path }
     }
 
     /// A .bin or .img next to a .cue or .gdi is one track of that disc, not a game of its own.
-    /// Known gap: an .m3u playlist and the discs it lists are still added separately.
     static func isDiscTrack(_ file: URL) -> Bool {
         guard ["bin", "img"].contains(file.pathExtension.lowercased()) else { return false }
         let siblings = (try? FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)) ?? []

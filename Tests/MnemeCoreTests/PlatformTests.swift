@@ -42,6 +42,15 @@ import Testing
         #expect(single.count == 1 && single[0].platform == nil)
     }
 
+    @Test func aPlaylistStandsForTheDiscsItLists() throws {
+        for disc in ["FF7 (Disc 1)", "FF7 (Disc 2)"] { _ = try touch("PS1/\(disc).cue"); _ = try touch("PS1/\(disc).bin") }
+        _ = try touch("PS1/Discs/FF8 (Disc 1).chd")
+        _ = try touch("PS1/Crash.cue")
+        try "#EXTM3U\r\nFF7 (Disc 1).cue\r\nFF7 (Disc 2).cue\r\n".write(to: temp.appendingPathComponent("PS1/FF7.m3u"), atomically: true, encoding: .utf8)
+        try "Discs/FF8 (Disc 1).chd\n".write(to: temp.appendingPathComponent("PS1/FF8.m3u"), atomically: true, encoding: .utf8)
+        #expect(GameScanner.candidates(in: temp.appendingPathComponent("PS1")).map(\.title).sorted() == ["Crash", "FF7", "FF8"])
+    }
+
     @Test func launchPlanPicksChosenThenFirstInstalledEmulator() throws {
         let rom = try touch("Roms/Super Metroid.sfc")
         let apps = temp.appendingPathComponent("Applications")
