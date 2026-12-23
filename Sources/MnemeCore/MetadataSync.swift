@@ -98,21 +98,27 @@ public actor MetadataSync {
         try await save(record, entryID: entryID, manual: true)
     }
 
-    /// Runs the automatic match again for one entry that already exists in the library.
+    /// Runs the automatic match again for one entry that already exists in the library. A title the user
+    /// corrected is tried first, then the original one.
     public func rematch(entryID: Int64) async throws -> RematchResult {
-        let found: (title: String, state: String?, platform: String?, path: String)? = try await library.read { db in
+        let entry: (title: String, edited: String?, state: String?, platform: String?, path: String)? = try await library.read { db in
             try Row.fetchOne(db, sql: """
-                SELECT e.title, e.platform, (SELECT state FROM match WHERE entry_id = e.id) AS state,
+                SELECT e.title, (SELECT value FROM override WHERE entry_id = e.id AND field = 'title') AS edited,
+                       e.platform, (SELECT state FROM match WHERE entry_id = e.id) AS state,
                        (SELECT path FROM entry_file WHERE entry_id = e.id) AS path
                 FROM entry e WHERE e.id = ?
-                """, arguments: [entryID]).map { ($0["title"], $0["state"], $0["platform"], $0["path"]) }
+                """, arguments: [entryID]).map { ($0["title"], $0["edited"], $0["state"], $0["platform"], $0["path"]) }
         }
-        guard let found else { return .noMatch }
-        if found.state == "override" { return .keptManual }
+        guard let entry else { return .noMatch }
+        if entry.state == "override" { return .keptManual }
         steamPaused = false; tgdbPaused = false
-        let outcome = try await apply(try await find(found.title, platform: found.platform, path: found.path), entryID: entryID,
-                                      title: found.title, platform: found.platform)
-        switch outcome {
+        var title = entry.edited ?? entry.title
+        var found = try await find(title, platform: entry.platform, path: entry.path)
+        if title != entry.title, found.isMiss {
+            title = entry.title
+            found = try await find(title, platform: entry.platform, path: entry.path)
+        }
+        switch try await apply(found, entryID: entryID, title: title, platform: entry.platform) {
         case .matched(let name): return .matched(name)
         case .missed: return .noMatch
         case .deferred: return .notAsked
@@ -126,6 +132,7 @@ public actor MetadataSync {
         case miss(TGDBSearch, steam: [SteamHit])   // both searches, kept for Possible Matches
         case steamMiss([SteamHit])                 // Steam had nothing exact and there is no TheGamesDB key
         case deferred            // a source that should be asked refused this run; the entry stays pending
+        var isMiss: Bool { switch self { case .miss, .steamMiss: true; default: false } }
     }
 
     private enum Outcome { case matched(String), missed, deferred }

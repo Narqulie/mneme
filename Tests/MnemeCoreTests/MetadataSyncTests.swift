@@ -198,6 +198,22 @@ final class StubService: TGDBService, @unchecked Sendable {
         #expect(back.year == 2020 && !back.edited)
     }
 
+    @Test func matchAgainTriesTheEditedTitleFirst_thenTheOriginal() async throws {
+        let (catalog, library, art) = try setUp()
+        try addEntry(library, "hds_final")
+        try addEntry(library, "Celeste")
+        let stub = StubService()
+        stub.searches["Hades"] = hades()
+        stub.searches["Celeste"] = TGDBSearch(games: [.init(id: 5, gameTitle: "Celeste", platform: 1)], imageBase: "https://cdn.test/",
+                                              boxart: [:], platforms: [:], remaining: 900)
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        let cryptic = try entry(library, "hds_final").id, plain = try entry(library, "Celeste").id
+        try LibraryStore.setEdits([.title: "Hades"], entryID: cryptic, in: library)
+        try LibraryStore.setEdits([.title: "My mountain game"], entryID: plain, in: library)
+        #expect(try await sync.rematch(entryID: cryptic) == .matched("Hades"))
+        #expect(try await sync.rematch(entryID: plain) == .matched("Celeste"))
+    }
+
     @Test func manualChoiceCanPickAnyPlatform_andNeverGetsReplacedAutomatically() async throws {
         let (catalog, library, art) = try setUp()
         try addEntry(library, "Hades")
