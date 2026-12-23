@@ -254,8 +254,9 @@ struct ContentView: View {
                 } else {
                     LibraryGrid(games: visible, model: model,
                                 showsFeatured: selection == .library && search.isEmpty,
+                                sortKey: (selection ?? .library).storageKey,
                                 sort: selection == .recent ? .lastPlayed : .name)
-                        .id(selection)   // each list starts with its own sort and no genre filter
+                        .id(selection)   // each list has its own sort and starts with no genre filter
                 }
             }
             .navigationTitle(selection.map(title) ?? "Library")

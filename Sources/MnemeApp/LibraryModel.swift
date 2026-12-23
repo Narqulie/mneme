@@ -55,8 +55,8 @@ final class LibraryModel {
     private func rebuildItems() async {
         let entries = latest
         let built = await Task.detached { () -> [GameItem] in
-            let art = GameItem.cachedArt()
-            return entries.map { GameItem(entry: $0, art: art) }
+            let art = GameItem.cachedArt(), installed = GameItem.installedByLaunchers()
+            return entries.map { GameItem(entry: $0, art: art, installed: installed) }
         }.value
         guard entries == latest else { return }   // a newer update is already being built
         items = built
@@ -119,7 +119,7 @@ final class LibraryModel {
               let entry = LibraryStore.pick(key, in: entries)
         else { failure = key.isEmpty ? "The link names no game." : "No single game called \(key) in your library."; return }
         requestedGame = entry.id
-        if action == "play" { await play(GameItem(entry: entry, art: GameItem.cachedArt())) }
+        if action == "play" { await play(GameItem(entry: entry, art: GameItem.cachedArt(), installed: GameItem.installedByLaunchers())) }
     }
 
     /// Adds newly installed launcher games, follows moved apps and files, then adds what is new in the watched

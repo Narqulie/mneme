@@ -54,13 +54,21 @@ enum CoverSize {
 struct LibraryGrid: View {
     let games: [GameItem]
     let model: LibraryModel
-    var showsFeatured = false
-    @State var sort: SortOrder = .name
+    let showsFeatured: Bool
+    @AppStorage private var sort: SortOrder
 
     @AppStorage(CoverSize.key) private var tile = CoverSize.standard
     @State private var genre: String?
     @State private var removing: GameItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// `sortKey` names the list, so each one keeps the order it was given; `sort` is its order until then.
+    init(games: [GameItem], model: LibraryModel, showsFeatured: Bool, sortKey: String, sort: SortOrder) {
+        self.games = games
+        self.model = model
+        self.showsFeatured = showsFeatured
+        _sort = AppStorage(wrappedValue: sort, "sort." + sortKey)
+    }
 
     private var genres: [String] { Array(Set(games.flatMap(\.genres))).sorted() }
 
@@ -214,11 +222,11 @@ struct CoverCard: View {
                 .overlay { if let pointer { PointerLight(at: pointer) } }
                 .overlay(alignment: .bottomLeading) {
                     if game.missing {
-                        Label("Missing", systemImage: "questionmark.folder")
+                        Label(game.isFile ? "Missing" : "Not Installed", systemImage: game.isFile ? "questionmark.folder" : "arrow.down.circle")
                             // A badge is information, so it gets a standard material, not glass.
                             .font(.subheadline.bold()).padding(.horizontal, 8).padding(.vertical, 4)
                             .background(.regularMaterial, in: .capsule).padding(8)
-                            .help("Not found at \(game.path). Move it back, connect its disk, or remove it.")
+                            .help(game.missingHint)
                     }
                 }
                 .overlay(alignment: .topTrailing) {

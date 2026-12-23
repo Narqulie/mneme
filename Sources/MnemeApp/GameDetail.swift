@@ -221,12 +221,13 @@ struct GameDetail: View {
                 switch game.kind {
                 case .stream: streaming
                 case .heroic:
-                    Label(game.path.contains("/gog/") ? "Installed from GOG with Heroic" : "Installed from Epic with Heroic",
+                    let store = game.path.contains("/gog/") ? "GOG" : "Epic"
+                    Label(game.missing ? "From \(store) with Heroic, not installed" : "Installed from \(store) with Heroic",
                           systemImage: "arrow.down.app")
                     Text("Play asks Heroic to start it. Play time is not counted for these.")
                         .font(.callout).foregroundStyle(.secondary)
                 case .steam:
-                    Label("Installed with Steam", systemImage: "arrow.down.app")
+                    Label(game.missing ? "From Steam, not installed" : "Installed with Steam", systemImage: "arrow.down.app")
                     Text("Play asks Steam to start it, with the Steam overlay and cloud saves. Play time is not counted for these.")
                         .font(.callout).foregroundStyle(.secondary)
                 case .app, .executable, .rom:

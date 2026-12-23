@@ -28,7 +28,8 @@ struct GameItem: Identifiable, Hashable, Sendable {
     var coverURL: URL?
     var heroURL: URL?
     var hue: Double
-    /// The app or file is not at its path (moved to another disk, deleted, or the disk is unplugged).
+    /// The app or file is not at its path (moved to another disk, deleted, or the disk is unplugged), or the
+    /// launcher no longer lists the game as installed.
     var missing: Bool
 
     var colors: [Color] {
@@ -41,8 +42,9 @@ struct GameItem: Identifiable, Hashable, Sendable {
         Double(title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360
     }
 
-    /// `art` maps a cached image's sha256 to its file, listed once per library update.
-    init(entry: LibraryEntry, art: [String: URL]) {
+    /// `art` maps a cached image's sha256 to its file, and `installed` holds the paths Steam and Heroic list;
+    /// both are read once per library update.
+    init(entry: LibraryEntry, art: [String: URL], installed: Set<String>) {
         entryID = entry.id
         matched = entry.isMatched
         edited = entry.edited
@@ -61,7 +63,11 @@ struct GameItem: Identifiable, Hashable, Sendable {
         path = entry.path
         kind = entry.kind
         platform = entry.platform
-        missing = entry.kind.isFile && !FileManager.default.fileExists(atPath: entry.path)
+        missing = switch entry.kind {
+        case .app, .executable, .rom: !FileManager.default.fileExists(atPath: entry.path)
+        case .steam, .heroic: !installed.contains(entry.path)
+        case .stream: false
+        }
         coverURL = entry.coverSHA.flatMap { art[$0] } ?? entry.localCover.map { URL(fileURLWithPath: $0) }
         heroURL = entry.heroSHA.flatMap { art[$0] }
         hue = Self.hue(for: entry.title)
@@ -79,6 +85,15 @@ struct GameItem: Identifiable, Hashable, Sendable {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return Dictionary(names.map { (($0 as NSString).deletingPathExtension, directory.appendingPathComponent($0)) },
                           uniquingKeysWith: { first, _ in first })
+    }
+
+    static func installedByLaunchers() -> Set<String> {
+        Set(SteamLibrary.installed().map(\.path) + HeroicLibrary.installed().map(\.path))
+    }
+
+    var missingHint: String {
+        isFile ? "Not found at \(path). Move it back, connect its disk, or remove it."
+               : "\(kind == .steam ? "Steam" : "Heroic") does not list it as installed. Install it there, connect its disk, or remove it."
     }
 
     func reveal() {
