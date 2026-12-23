@@ -36,6 +36,7 @@ final class LibraryModel {
     private let pool: DatabasePool?
     private let catalog: DatabasePool?
     private var syncing = false
+    private var coversRepaired = false
     /// A sync was asked for while one ran; run once more so new or re-placed games are not left out.
     private var syncAgain = false
     /// What the rerun must do first (⇧⌘R or a new key asked for while a sync ran).
@@ -246,7 +247,9 @@ final class LibraryModel {
         do {
             if retry.misses { try await sync.retryMisses() }
             if retry.steamOnly { try await sync.forgetSteamOnlyMisses() }
-            let report = try await sync.syncPending { [weak self] done, total in
+            let repairCovers = !coversRepaired
+            coversRepaired = true
+            let report = try await sync.syncPending(repairCovers: repairCovers) { [weak self] done, total in
                 Task { @MainActor in
                     self?.syncStatus = done < total ? "Fetching details for game \(done + 1) of \(total)" : nil
                     self?.syncProgress = done < total ? Double(done) / Double(total) : nil

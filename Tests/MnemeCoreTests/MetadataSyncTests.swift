@@ -11,10 +11,12 @@ final class StubService: TGDBService, @unchecked Sendable {
 
     private(set) var platformFilters: [Set<Int>?] = []
     var failure: (any Error)?
+    var onSearch: (String) throws -> Void = { _ in }
     func games(named name: String, platforms: Set<Int>?) async throws -> TGDBSearch {
         if let failure { throw failure }
         platformFilters.append(platforms)
         searchCalls.append(name)
+        try onSearch(name)
         return searches[name] ?? TGDBSearch(games: [], imageBase: "https://cdn.test/", boxart: [:], platforms: [:], remaining: 900)
     }
     func images(gameID: Int) async throws -> TGDBImages {
@@ -131,6 +133,41 @@ final class StubService: TGDBService, @unchecked Sendable {
         let report = try await sync.syncPending()
         #expect(stub.searchCalls.count == 1)
         #expect(report.stoppedEarly != nil)
+    }
+
+    /// The person goes on using the library while a sync works through it.
+    @Test func aSyncFollowsChangesMadeWhileItRuns() async throws {
+        let (catalog, library, art) = try setUp()
+        let ids = try await library.write { db in
+            try ["First", "Tetris", "Removed"].enumerated().map { order, title in
+                try db.execute(sql: "INSERT INTO entry(title, added_at, platform) VALUES (?, ?, 'snes')", arguments: [title, 10 - order])
+                let id = db.lastInsertedRowID
+                try db.execute(sql: "INSERT INTO entry_file(entry_id, path, kind) VALUES (?, ?, 'rom')", arguments: [id, "/roms/\(title).zip"])
+                return id
+            }
+        }
+        let stub = StubService()
+        stub.searches["Tetris"] = TGDBSearch(
+            games: [.init(id: 1, gameTitle: "Tetris", platform: 4, overview: "Game Boy"),
+                    .init(id: 2, gameTitle: "Tetris", platform: 6, overview: "SNES"),
+                    .init(id: 3, gameTitle: "Tetris", platform: 5, overview: "Advance")],
+            imageBase: "https://cdn.test/", boxart: [:], platforms: [:], remaining: 900)
+        var searches = 0
+        stub.onSearch = { title in
+            if title == "First" {                       // before Tetris is asked about
+                try LibraryStore.setPlatform("gb", entryID: ids[1], in: library)
+                try LibraryStore.remove(entryID: ids[2], in: library)
+            } else if title == "Tetris" {               // and while it is
+                searches += 1
+                if searches == 1 { try LibraryStore.setPlatform("gba", entryID: ids[1], in: library) }
+            }
+        }
+        let sync = MetadataSync(service: stub, steam: nil, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        _ = try await sync.syncPending()
+        #expect(!stub.searchCalls.contains("Removed"))
+        #expect(try entry(library, "Tetris").summary == nil)      // the Game Boy answer came too late
+        _ = try await sync.syncPending()
+        #expect(try entry(library, "Tetris").summary == "Advance")
     }
 
     func entry(_ pool: DatabasePool, _ title: String) throws -> LibraryEntry {

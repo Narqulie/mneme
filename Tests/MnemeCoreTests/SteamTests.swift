@@ -124,6 +124,22 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(TitleMatcher.normalize("Ведьмак 3") == "ведьмак 3")
     }
 
+    @Test func aDelistedGameDoesNotStopCoverRepair_andRepairCanBeTurnedOff() async throws {
+        let (catalog, library, art) = try base.setUp()
+        for (id, title) in [(1, "Gone"), (2, "Fine")] {
+            try base.addEntry(library, title)
+            try await catalog.write { try $0.execute(sql: "INSERT INTO game(id, name, steam_id) VALUES (?, ?, ?)", arguments: [id, title, id]) }
+            try await library.write { try $0.execute(sql: "INSERT INTO match(entry_id, catalog_game_id, confidence, method, state) VALUES (?, ?, 1, 'title', 'auto')", arguments: [id, id]) }
+        }
+        let steam = StubSteam()   // 1 is no longer in the store
+        steam.games[2] = SteamGame(id: 2, name: "Fine")
+        let sync = MetadataSync(service: nil, steam: steam, catalog: catalog, library: library, artDirectory: art, pause: .zero)
+        _ = try await sync.syncPending(repairCovers: false)
+        #expect(try entries(library).allSatisfy { $0.coverSHA == nil })
+        _ = try await sync.syncPending()
+        #expect(try entries(library).first { $0.title == "Fine" }?.coverSHA != nil)
+    }
+
     @Test func oneSourceRefusingDoesNotStopTheOther_andOfflineEndsQuietly() async throws {
         let (catalog, library, art) = try base.setUp()
         try base.addEntry(library, "Drill Core")
