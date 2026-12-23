@@ -14,32 +14,36 @@ struct CouchMode: View {
     let model: LibraryModel
     let exit: () -> Void
 
-    @State private var shelfName: String?   // by name: shelves come and go (Playing appears after the first Play)
-    @State private var index = 0
+    @State private var shelfID: String?     // by id: shelves come and go (Playing appears after the first Play)
+    @State private var selected: Int64?     // by id: a game that is played moves to the front of its shelf
+    @State private var index = 0            // where the selection stays when that game leaves the shelf
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private struct Shelf { let name: String; let games: [GameItem] }
+    private struct Shelf: Identifiable { let id: String; let name: String; let games: [GameItem] }
 
     private var shelves: [Shelf] {
         let items = model.items.filter(\.placed)
         let recent = items.filter { $0.lastPlayed != nil }.sorted { $0.lastPlayed! > $1.lastPlayed! }
-        var out = [Shelf(name: "Playing", games: items.filter { $0.status == .playing }
+        var out = [Shelf(id: "playing", name: "Playing", games: items.filter { $0.status == .playing }
                             .sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }),
-                   Shelf(name: "Continue Playing", games: Array(recent.prefix(12))),
-                   Shelf(name: "Favourites", games: items.filter(\.favourite)),
-                   Shelf(name: "All Games", games: items)]
+                   Shelf(id: "recent", name: "Continue Playing", games: Array(recent.prefix(12))),
+                   Shelf(id: "favourites", name: "Favourites", games: items.filter(\.favourite)),
+                   Shelf(id: "all", name: "All Games", games: items)]
         out += model.collections.map { collection in
-            Shelf(name: collection.name, games: items.filter { collection.entries.contains($0.entryID) })
+            Shelf(id: "collection-\(collection.id)", name: collection.name, games: items.filter { collection.entries.contains($0.entryID) })
         }
         return out.filter { !$0.games.isEmpty }
     }
 
-    private var shelf: Int { shelves.firstIndex { $0.name == shelfName } ?? 0 }
-    private var current: Shelf? { shelves.isEmpty ? nil : shelves[shelf] }
+    private var current: Shelf? { shelves.first { $0.id == shelfID } ?? shelves.first }
+    private var position: Int {
+        let games = current?.games ?? []
+        return games.firstIndex { $0.id == selected } ?? max(0, min(index, games.count - 1))
+    }
     private var game: GameItem? {
         guard let games = current?.games, !games.isEmpty else { return nil }
-        return games[min(index, games.count - 1)]
+        return games[position]
     }
 
     var body: some View {
@@ -76,23 +80,37 @@ struct CouchMode: View {
         .onReceive(NotificationCenter.default.publisher(for: .couchInput)) { note in
             if let input = note.object as? CouchInput { handle(input) }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: index)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: shelf)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: position)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: current?.id)
     }
 
     private func handle(_ input: CouchInput) {
-        let count = current?.games.count ?? 0
-        let shown = shelf
         switch input {
-        case .left: index = max(0, min(index, count - 1) - 1)
-        case .right: index = max(0, min(count - 1, index + 1))
-        case .up: if shown > 0 { shelfName = shelves[shown - 1].name; index = 0 }
-        case .down: if shown < shelves.count - 1 { shelfName = shelves[shown + 1].name; index = 0 }
-        case .play: if let game { Task { await model.play(game) } }
-        case .favourite: if let game { model.toggleFavourite(game) }
+        case .left: select(position - 1)
+        case .right: select(position + 1)
+        case .up: changeShelf(by: -1)
+        case .down: changeShelf(by: 1)
+        case .play: if let game { select(position); Task { await model.play(game) } }
+        case .favourite: if let game { select(position); model.toggleFavourite(game) }
         case .back: exit()
         case .toggle: break   // ContentView opens and closes couch mode
         }
+    }
+
+    /// Picks the game at `offset`, or the nearest one. The shelf is kept too, so Playing appearing first does not take over.
+    private func select(_ offset: Int) {
+        guard let current, !current.games.isEmpty else { return }
+        shelfID = current.id
+        index = max(0, min(offset, current.games.count - 1))
+        selected = current.games[index].id
+    }
+
+    private func show(_ shelf: Shelf) { shelfID = shelf.id; selected = nil; index = 0 }
+
+    private func changeShelf(by step: Int) {
+        let shelves = shelves
+        guard let shown = shelves.firstIndex(where: { $0.id == current?.id }), shelves.indices.contains(shown + step) else { return }
+        show(shelves[shown + step])
     }
 
     // MARK: Parts
@@ -126,9 +144,9 @@ struct CouchMode: View {
     private var shelfTabs: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                ForEach(Array(shelves.enumerated()), id: \.offset) { offset, item in
-                    let pick = { shelfName = item.name; index = 0; focused = true }
-                    if offset == shelf {
+                ForEach(shelves) { item in
+                    let pick = { show(item); focused = true }
+                    if item.id == current?.id {
                         Button(item.name, action: pick).buttonStyle(.glassProminent).accessibilityAddTraits(.isSelected)
                     } else {
                         Button(item.name, action: pick).buttonStyle(.glass)
@@ -165,7 +183,7 @@ struct CouchMode: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 22) {
                     ForEach(Array((current?.games ?? []).enumerated()), id: \.element.id) { offset, item in
-                        let selected = offset == min(index, (current?.games.count ?? 1) - 1)
+                        let selected = offset == position
                         CoverArt(game: item)
                             .frame(width: 150, height: 200)
                             .clipShape(.rect(cornerRadius: 14))
@@ -180,9 +198,8 @@ struct CouchMode: View {
                             }
                             .scaleEffect(selected ? 1.12 : 1)
                             .shadow(color: .black.opacity(selected ? 0.6 : 0.3), radius: selected ? 18 : 6, y: 8)
-                            .id(offset)
                             // The pointer works like the controller: pick a cover, then press it again to play.
-                            .onTapGesture { if selected { handle(.play) } else { index = offset } }
+                            .onTapGesture { if selected { handle(.play) } else { select(offset) } }
                             .accessibilityElement()
                             .accessibilityLabel(item.title)
                             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -191,8 +208,8 @@ struct CouchMode: View {
                 .padding(.vertical, 24).padding(.horizontal, 12)
             }
             .scrollIndicators(.never)
-            .onChange(of: index) { proxy.scrollTo(index, anchor: .center) }
-            .onChange(of: shelf) { proxy.scrollTo(0, anchor: .leading) }
+            .onChange(of: position) { if let game { proxy.scrollTo(game.id, anchor: .center) } }
+            .onChange(of: current?.id) { if let game { proxy.scrollTo(game.id, anchor: .leading) } }
         }
     }
 
