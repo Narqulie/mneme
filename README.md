@@ -18,7 +18,7 @@ Mneme needs macOS 26 (Tahoe) on Apple silicon. It is signed with a Developer ID 
 
 - **Mac games.** Drop `.app` bundles, executables or whole folders on the window, or use Add Games (⌘O). Mneme searches folders for apps and ROMs and skips loose helper binaries.
 - **ROMs.** The system comes from the file type (`.sfc`, `.gba`, `.z64` and others) or, for disc images and archives, from a folder named after the system (`PS1/Crash.cue`). Each system uses the first installed emulator: a standalone app such as Dolphin, DuckStation or mGBA, a RetroArch core, or OpenEmu. You can pick another one per system.
-- **Steam games.** Games installed through the Steam client on the Mac are added when Mneme starts, matched by their Steam app id, and started through Steam.
+- **Steam games.** Games installed through the Steam client on the Mac are added when Mneme starts or comes to the front, matched by their Steam app id, and started through Steam.
 - **GOG and Epic games.** Games installed with [Heroic Games Launcher](https://heroicgameslauncher.com) are added the same way and started through Heroic.
 - **Games streamed from Sunshine.** Each time Mneme starts it reads the games that [Moonlight](https://moonlight-stream.org) lists for your paired PC, with Sunshine's box art. Play starts the game directly (`Moonlight stream <host> <game>`). A streamed game you remove stays removed.
 - **Is the PC on?** The sidebar shows a streaming host in green when Sunshine answers. Wake (right-click the host, or on a game page) sends a Wake-on-LAN packet, and Play wakes a sleeping host first. The PC's network card needs Wake-on-LAN turned on, and macOS asks once for Local Network access.

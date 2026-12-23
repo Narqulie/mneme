@@ -120,11 +120,12 @@ final class LibraryModel {
         if action == "play" { await play(GameItem(entry: entry, art: GameItem.cachedArt())) }
     }
 
-    /// Follows moved apps and files, then adds what is new in the watched folders. Runs at launch and
-    /// when Mneme comes to the front, at most every 30 seconds.
+    /// Adds newly installed launcher games, follows moved apps and files, then adds what is new in the watched
+    /// folders. Runs at launch and when Mneme comes to the front, at most every 30 seconds.
     func refreshFiles() async {
         guard let pool, Date().timeIntervalSince(lastRescan) > 30 else { return }
         lastRescan = Date()
+        await importLaunchers()
         do {
             let result = try await Task.detached {
                 try LibraryStore.relocateMoved(in: pool)
@@ -160,7 +161,10 @@ final class LibraryModel {
             }.value
             let parts = [(steam.added, "Steam"), (heroic.added, "Heroic")].filter { $0.0 > 0 }
                 .map { "\($0.0) \($0.0 == 1 ? "game" : "games") from \($0.1)" }
-            if !parts.isEmpty { flash("Added " + parts.joined(separator: " and ")) }
+            if !parts.isEmpty {
+                flash("Added " + parts.joined(separator: " and "))
+                Task { await syncMetadata() }   // not awaited: a sync takes minutes and the caller has more to do
+            }
         } catch {
             failure = error.localizedDescription
         }
@@ -259,8 +263,9 @@ final class LibraryModel {
             let keyHint = report.waitingForKey > 0 || (Keychain.tgdbKey() == nil && report.noMatch > 0)
             syncStatus = report.stoppedEarly
                 ?? (keyHint ? "Add a TheGamesDB key in Settings for ROMs and games Steam doesn't list." : nil)
-            if report.matched + report.noMatch > 0 {
+            if report.matched + report.noMatch + report.failed > 0 {
                 flash("Matched \(report.matched), \(report.noMatch) not found"
+                    + (report.failed > 0 ? ", \(report.failed) failed and will be tried again" : "")
                     + (report.remainingAllowance.map { " · \($0) lookups left this month" } ?? ""))
             }
         } catch {
