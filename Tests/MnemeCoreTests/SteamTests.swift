@@ -114,6 +114,16 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(try await steam.exactMatch(for: "Hades", in: steam.search("Hades"))?.id == 4)
     }
 
+    @Test func titlesInOtherScriptsMatchOnlyThemselves() async throws {
+        let steam = StubSteam()
+        steam.games[1] = SteamGame(id: 1, name: "三国志")
+        #expect(try await steam.exactMatch(for: "原神", in: [SteamHit(id: 1, name: "三国志")]) == nil)
+        #expect(try await steam.exactMatch(for: "三国志", in: [SteamHit(id: 1, name: "三国志")])?.id == 1)
+        steam.games[2] = SteamGame(id: 2, name: "!!!")
+        #expect(try await steam.exactMatch(for: "???", in: [SteamHit(id: 2, name: "!!!")]) == nil)   // nothing left to compare
+        #expect(TitleMatcher.normalize("Ведьмак 3") == "ведьмак 3")
+    }
+
     @Test func oneSourceRefusingDoesNotStopTheOther_andOfflineEndsQuietly() async throws {
         let (catalog, library, art) = try base.setUp()
         try base.addEntry(library, "Drill Core")

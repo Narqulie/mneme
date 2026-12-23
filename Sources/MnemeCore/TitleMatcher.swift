@@ -14,7 +14,8 @@ public enum TitleMatcher {
         // "Baldur's Gate" = "Baldurs Gate", "S.T.A.L.K.E.R." = "STALKER": apostrophes and dots join letters.
         text = text.replacingOccurrences(of: #"['’.]"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "&", with: " and ")
-        text = text.replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)
+        // Letters and digits of every script: "原神" must not become an empty title that equals any other.
+        text = text.replacingOccurrences(of: #"[^\p{L}\p{Nd}]+"#, with: " ", options: .regularExpression)
         var words = text.split(separator: " ").map(String.init)
         if let first = words.first, ["the", "a", "an"].contains(first), words.count > 1 { words.removeFirst() }
         return words.map { roman[$0] ?? $0 }.joined(separator: " ")

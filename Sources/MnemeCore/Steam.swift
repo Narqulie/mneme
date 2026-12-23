@@ -48,6 +48,7 @@ extension SteamService {
     /// so a DLC or a reused id is never taken. Anything less is not a match.
     func exactMatch(for title: String, in hits: [SteamHit]) async throws -> SteamGame? {
         let full = TitleMatcher.normalize(title)
+        guard !full.isEmpty else { return nil }
         let base = TitleMatcher.baseTitle(title).map(TitleMatcher.normalize)
         let wanted = Set([full, base].compactMap { $0 })
         let ordered = hits.filter { TitleMatcher.normalize($0.name) == full }
