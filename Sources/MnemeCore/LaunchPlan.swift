@@ -91,7 +91,7 @@ public enum LaunchPlan: Equatable, Sendable {
             guard let moonlight = installed.moonlight else { throw Failure.noMoonlight }
             return .launch(app: moonlight, arguments: ["stream", stream.host, stream.app])
         case .steam, .heroic:
-            // The launcher starts it (Steam: overlay and cloud saves); it says itself when it is missing.
+            // The launcher starts it (Steam: overlay and cloud saves). Launcher reports a missing one.
             guard let url = URL(string: path), url.scheme == kind.rawValue else { throw Failure.missingFile(path) }
             return .open(url)
         case .app, .executable:

@@ -10,7 +10,7 @@ enum Launcher {
         case .open(let url) where url.pathExtension == "app":
             return try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
         case .open(let url):
-            guard NSWorkspace.shared.open(url) else { throw Refused(path: url.path) }
+            guard NSWorkspace.shared.open(url) else { throw Refused(url: url) }
             return nil
         case .openWith(let file, let app):
             return try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
@@ -35,7 +35,13 @@ enum Launcher {
     }
 
     struct Refused: LocalizedError {
-        let path: String
-        var errorDescription: String? { "macOS would not open \(path)." }
+        let url: URL
+        var errorDescription: String? {
+            switch url.scheme {
+            case "steam": "It starts through Steam, which is not installed on this Mac."
+            case "heroic": "It starts through Heroic Games Launcher, which is not installed on this Mac."
+            default: "macOS would not open \(url.path)."
+            }
+        }
     }
 }
