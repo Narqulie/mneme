@@ -49,6 +49,29 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(try await steam.exactMatch(for: "Hades", in: hits)?.id == 1145360)
     }
 
+    /// Shapes from the TheGamesDB v1 documentation; an empty list comes as [] where a filled one is an object.
+    @Test func theGamesDBReadsSearchesImagesAndRefusals() async throws {
+        StubProtocol.answers = [
+            "/v1/Games/ByGameName": (200, Data(#"""
+                {"code":200,"status":"Success","data":{"count":1,"games":[{"id":136,"game_title":"Super Mario World","release_date":"1991-08-13","platform":6,"overview":"Dinosaur Land.","developers":[6037],"genres":null}]},
+                 "include":{"boxart":{"base_url":{"original":"https://cdn.thegamesdb.net/images/original/","large":"https://cdn.thegamesdb.net/images/large/"},"data":{"136":[{"id":1,"type":"boxart","side":"back","filename":"boxart/back/136-1.jpg","resolution":null},{"id":2,"type":"boxart","side":"front","filename":"boxart/front/136-1.jpg","resolution":"1000x700"}]}},"platform":{"6":{"id":6,"name":"Super Nintendo (SNES)","alias":"snes"}}},
+                 "remaining_monthly_allowance":812,"extra_allowance":0}
+                """#.utf8)),
+            "/v1/Games/Images": (200, Data(#"{"code":200,"data":{"count":0,"base_url":{"large":"https://cdn.thegamesdb.net/images/large/"},"images":[]},"remaining_monthly_allowance":811}"#.utf8)),
+            "/v1/Genres": (200, Data(#"{"data":{"count":1,"genres":{"15":{"id":15,"name":"Platform"}}}}"#.utf8)),
+            "/v1/Developers": (403, Data()),
+        ]
+        let client = TGDBClient(key: "k3y", session: StubProtocol.session)
+        let search = try await client.games(named: "Super Mario World", platforms: [6])
+        #expect(search.games == [TGDBGame(id: 136, gameTitle: "Super Mario World", releaseDate: "1991-08-13", platform: 6,
+                                          overview: "Dinosaur Land.", developers: [6037])])
+        #expect(search.platforms == [6: "Super Nintendo (SNES)"] && search.remaining == 812)
+        #expect(search.boxart[136]?.first { $0.side == "front" }?.filename == "boxart/front/136-1.jpg")
+        #expect(search.imageBase == "https://cdn.thegamesdb.net/images/large/")
+        #expect(try await client.images(gameID: 136).images.isEmpty)
+        await #expect(throws: TGDBError.quotaExhausted) { try await client.references() }   // a wrong key and a used-up allowance look the same
+    }
+
     @Test func steamGridDBSendsTheKeyAndReadsItsLists() async throws {
         StubProtocol.answers = [
             "/api/v2/search/autocomplete/Hades": (200, Data(#"{"success":true,"data":[{"id":5246,"name":"Hades","release_date":1600300800,"types":["steam"],"verified":true}]}"#.utf8)),
