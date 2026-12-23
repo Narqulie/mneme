@@ -72,6 +72,7 @@ struct ContentView: View {
     @State private var deleting: GameCollection?
     @State private var path: [Int64] = []
     @State private var wasFullScreen = false
+    @State private var frameBeforeCouch: NSRect?
     @State private var search = ""
     @State private var dropTargeted = false
 
@@ -290,10 +291,16 @@ struct ContentView: View {
             let full = window.styleMask.contains(.fullScreen)
             if model.couchMode {
                 wasFullScreen = full
-                if !full { window.toggleFullScreen(nil) }
+                if !full { frameBeforeCouch = window.frame; window.toggleFullScreen(nil) }
             } else if full, !wasFullScreen {
                 window.toggleFullScreen(nil)
             }
+        }
+        // Full screen ends at the window's smallest size, not the one it had.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            guard let frame = frameBeforeCouch, let window = note.object as? NSWindow else { return }
+            frameBeforeCouch = nil
+            window.setFrame(frame, display: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .couchInput)) { note in
             if note.object as? CouchInput == .toggle { model.couchMode.toggle() }
