@@ -378,8 +378,9 @@ private struct SyncStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let progress { ProgressView(value: progress).controlSize(.small) }
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            // No fixedSize: the split view measures the sidebar at almost no width, and text that insists on its
+            // full height there makes the whole window's content taller than the window.
+            Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(6)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
