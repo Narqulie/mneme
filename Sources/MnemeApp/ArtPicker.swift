@@ -14,6 +14,7 @@ struct ArtPicker: View {
     @State private var chosen: SGDBGame?
     @State private var images: [SGDBImage] = []
     @State private var busy = false
+    @State private var searched = false
     @State private var error: String?
     @State private var importing = false
 
@@ -32,7 +33,7 @@ struct ArtPicker: View {
                 Picker("Art", selection: $kind) {
                     ForEach(ArtKind.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 Button("Choose File…", systemImage: "photo") { importing = true }
                 if game.customArt {
@@ -73,6 +74,8 @@ struct ArtPicker: View {
     @ViewBuilder private var results: some View {
         if busy {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if chosen == nil, games.isEmpty, searched {
+            ContentUnavailableView.search(text: query)
         } else if chosen == nil, games.isEmpty {
             ContentUnavailableView("Press Return to search SteamGridDB", systemImage: "magnifyingglass")
         } else if chosen == nil {
@@ -115,14 +118,23 @@ struct ArtPicker: View {
         guard let client else { return }
         busy = true; error = nil; chosen = nil
         defer { busy = false }
-        do { games = try await client.search(query) } catch { self.error = error.localizedDescription }
+        games = []; searched = false
+        do { games = try await client.search(query); searched = true } catch { self.error = error.localizedDescription }
     }
 
     private func load(_ item: SGDBGame) async {
         guard let client else { return }
-        busy = true; error = nil; chosen = item
-        defer { busy = false }
-        do { images = try await client.images(kind, gameID: item.id) } catch { self.error = error.localizedDescription }
+        let wanted = kind
+        busy = true; error = nil; chosen = item; images = []
+        do {
+            let found = try await client.images(wanted, gameID: item.id)
+            guard wanted == kind else { return }   // switched meanwhile; the newer request shows its own
+            images = found
+        } catch {
+            guard wanted == kind else { return }
+            self.error = error.localizedDescription
+        }
+        busy = false
     }
 
     private func apply(_ image: SGDBImage) async {
