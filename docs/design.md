@@ -16,7 +16,7 @@ All files are in `~/Library/Application Support/Mneme` (`MNEME_HOME` overrides i
 | File | Holds | Written by |
 | --- | --- | --- |
 | `library.db` | Entries, their files and bookmarks, matches, local edits, favourites, collections, play sessions, emulator choices, lookups, suggestions, watched folders | The app |
-| `catalog.db` | Games, platforms, genres, companies and images fetched from the Steam store and TheGamesDB | Matching only; `library.db` attaches it read-only |
+| `catalog.db` | Games, genres, companies and images fetched from the Steam store and TheGamesDB | Matching only; `library.db` attaches it read-only |
 | `art/<sha256>.<ext>` | Downloaded images, named by content hash | Matching |
 
 A match is one row (`match.entry_id → catalog game id`), so fixing a wrong match changes one row. Local edits are rows in `override` that win over catalog values field by field. Reset Edits deletes them.

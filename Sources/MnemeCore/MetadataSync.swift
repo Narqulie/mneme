@@ -346,7 +346,6 @@ public actor MetadataSync {
         let released: Int64?
         let genres: [String]
         let developers: [String]
-        let platform: (id: Int, name: String)?   // TheGamesDB platform listing
         let art: [(kind: String, urls: [URL])]   // per kind, the first URL that downloads is kept
     }
 
@@ -361,14 +360,13 @@ public actor MetadataSync {
             released: Self.parseDate(game.releaseDate),
             genres: (game.genres ?? []).compactMap { references.genres[$0] },
             developers: (game.developers ?? []).compactMap { references.developers[$0] },
-            platform: search.platforms[game.platform].map { (game.platform, $0) },
             art: [("cover", [coverFile.flatMap { URL(string: search.imageBase + $0.filename) }].compactMap { $0 }),
                   ("hero", [hero.flatMap { URL(string: images.imageBase + $0.filename) }].compactMap { $0 })])
     }
 
     private func record(_ game: SteamGame) -> CatalogRecord {
         CatalogRecord(source: "steam", sourceID: game.id, name: game.name, summary: game.summary, released: game.released,
-                      genres: game.genres, developers: game.developers, platform: nil,
+                      genres: game.genres, developers: game.developers,
                       art: [("cover", [game.cover] + [game.capsule].compactMap { $0 }), ("hero", [game.hero] + [game.header].compactMap { $0 })])
     }
 
@@ -407,16 +405,6 @@ public actor MetadataSync {
                     INSERT OR IGNORE INTO game_company(game_id, company_id, role)
                     SELECT ?, id, 'developer' FROM company WHERE name = ?
                     """, arguments: [id, name])
-            }
-            if let platform = record.platform {
-                try db.execute(sql: """
-                    INSERT INTO platform(name, tgdb_id) VALUES (?, ?)
-                    ON CONFLICT(tgdb_id) DO UPDATE SET name = excluded.name
-                    """, arguments: [platform.name, platform.id])
-                try db.execute(sql: """
-                    INSERT OR REPLACE INTO game_platform(game_id, platform_id, release_date)
-                    SELECT ?, id, ? FROM platform WHERE tgdb_id = ?
-                    """, arguments: [id, record.released, platform.id])
             }
             // Replace only the kinds that downloaded, so a failed download does not lose the old art.
             for item in artRows {
