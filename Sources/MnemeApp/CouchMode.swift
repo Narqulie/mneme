@@ -181,7 +181,8 @@ struct CouchMode: View {
     private var coverRow: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 22) {
+                // Lazy: a plain HStack decodes every cover in the library at once.
+                LazyHStack(spacing: 22) {
                     ForEach(Array((current?.games ?? []).enumerated()), id: \.element.id) { offset, item in
                         let selected = offset == position
                         CoverArt(game: item)
@@ -208,6 +209,7 @@ struct CouchMode: View {
                 .padding(.vertical, 24).padding(.horizontal, 12)
             }
             .scrollIndicators(.never)
+            .frame(height: 248)   // a cover and its padding; a lazy stack does not size the row by itself
             .onChange(of: position) { if let game { proxy.scrollTo(game.id, anchor: .center) } }
             .onChange(of: current?.id) { if let game { proxy.scrollTo(game.id, anchor: .leading) } }
         }
