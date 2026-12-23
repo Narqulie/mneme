@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct DatabaseTests {
     func tempDir() -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-\(UUID().uuidString)")
+        let dir = testFolder()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

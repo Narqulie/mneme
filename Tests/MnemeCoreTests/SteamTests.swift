@@ -193,7 +193,7 @@ final class StubSteam: SteamService, @unchecked Sendable {
 
 @Suite struct SteamLibraryTests {
     @Test func installedGamesComeFromEveryLibraryFolder_andHandAddedAppsAreNotDoubled() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-steamlib-\(UUID().uuidString)")
+        let root = testFolder()
         let second = root.appendingPathComponent("External Drive/SteamLibrary")
         func write(_ url: URL, _ text: String) throws {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -223,8 +223,7 @@ final class StubSteam: SteamService, @unchecked Sendable {
         #expect(games[0].folder.path.hasSuffix("SteamLibrary/steamapps/common/Hades"))
 
         let dir = root.appendingPathComponent("db")
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let pool = try openLibrary(in: dir)
         let portalApp = root.appendingPathComponent("steamapps/common/Portal 2/Portal 2.app")
         try FileManager.default.createDirectory(at: portalApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         _ = try LibraryStore.add(urls: [portalApp], to: pool)            // added by hand earlier
@@ -272,7 +271,7 @@ final class StubSteam: SteamService, @unchecked Sendable {
 
 @Suite struct HeroicTests {
     @Test func gogAndEpicGamesComeFromHeroicsLists_withoutDLC() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-heroic-\(UUID().uuidString)")
+        let root = testFolder()
         func write(_ path: String, _ object: Any) throws {
             let url = root.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -293,8 +292,7 @@ final class StubSteam: SteamService, @unchecked Sendable {
                                     installed: Installed(applications: [], retroArchCores: root)) == .open(URL(string: games[0].path)!))
 
         let dir = root.appendingPathComponent("db")
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let pool = try openLibrary(in: dir)
         #expect(try LibraryStore.importHeroic(games, into: pool).added == 3)
         #expect(try LibraryStore.importHeroic(games, into: pool).added == 0)
         #expect(HeroicLibrary.installed(root: root.appendingPathComponent("nothing")).isEmpty)

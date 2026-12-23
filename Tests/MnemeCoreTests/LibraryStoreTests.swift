@@ -7,7 +7,7 @@ import Testing
     /// Builds a temp tree: Games/Hades.app, Games/Nested/Celeste.app, Games/run-me (executable),
     /// Games/readme.txt (not executable).
     func makeTree() throws -> URL {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-\(UUID().uuidString)")
+        let root = testFolder()
         let games = root.appendingPathComponent("Games")
         for path in ["Hades.app/Contents", "Nested/Celeste.app/Contents"] {
             try FileManager.default.createDirectory(
@@ -24,10 +24,7 @@ import Testing
 
     func library() throws -> DatabasePool {
         // A directory name with a space, like ~/Library/Application Support, exercises the ATTACH URI.
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme db-\(UUID().uuidString)")
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        return try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"),
-                                        catalogURL: dir.appendingPathComponent("catalog.db"))
+        try openLibrary()
     }
 
     @Test func droppedAppUsesBundleName() throws {
@@ -63,9 +60,7 @@ import Testing
 
 @Suite struct CollectionTests {
     @Test func collectionsHoldGames_andDeletingEitherSideLeavesTheOther() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-coll-\(UUID().uuidString)")
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let pool = try openLibrary()
         let streams = [StreamGame(hostID: "A", hostName: "PC", name: "Hades", boxart: nil),
                        StreamGame(hostID: "A", hostName: "PC", name: "Celeste", boxart: nil)]
         _ = try LibraryStore.importStreams(streams, into: pool)
@@ -88,9 +83,7 @@ import Testing
 
 @Suite struct PlayTimeTests {
     @Test func finishedSessionsAddUp_openOnesDoNot_andTheWeekIsTheLastSevenDays() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-play-\(UUID().uuidString)")
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let pool = try openLibrary()
         _ = try LibraryStore.importStreams([StreamGame(hostID: "A", hostName: "PC", name: "Hades", boxart: nil)], into: pool)
         let id = try #require(try pool.read { try LibraryStore.entries($0) }.first).id
         let now = Date()
@@ -107,11 +100,10 @@ import Testing
 }
 
 @Suite struct MovedAndWatchedTests {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-move-\(UUID().uuidString)")
+    let dir = testFolder()
 
     func pool() throws -> DatabasePool {
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        return try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        return try openLibrary(in: dir)
     }
 
     func makeApp(_ path: String) throws -> URL {
@@ -156,9 +148,7 @@ import Testing
 
 @Suite struct StatusTests {
     @Test func statusIsStamped_andPlayingMarksOnlyNewOrWishlistGames() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-status-\(UUID().uuidString)")
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        let pool = try openLibrary()
         let games = ["A", "B", "C"].enumerated().map { StreamGame(hostID: "H", hostName: "PC", name: $0.element, boxart: nil) }
         _ = try LibraryStore.importStreams(games, into: pool)
         let ids = Dictionary(uniqueKeysWithValues: try pool.read { try LibraryStore.entries($0) }.map { ($0.title, $0.id) })
@@ -176,7 +166,7 @@ import Testing
 
 @Suite struct CustomArtTests {
     @Test func customArtWinsOverCatalogArt_untilCleared() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-art-\(UUID().uuidString)")
+        let dir = testFolder()
         let catalogURL = dir.appendingPathComponent("catalog.db")
         let catalog = try CatalogDatabase.openWriter(at: catalogURL)
         let pool = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: catalogURL)
@@ -201,9 +191,7 @@ import Testing
 
 @Suite struct SmallStoreTests {
     func pool() throws -> DatabasePool {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-small-\(UUID().uuidString)")
-        _ = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
-        return try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"), catalogURL: dir.appendingPathComponent("catalog.db"))
+        try openLibrary()
     }
 
     @Test func removeMatchKeepsTheGameOutOfMatching_andEmulatorPicksRoundTrip() async throws {
@@ -217,7 +205,7 @@ import Testing
         let steam = StubSteam()
         steam.hits["Hades"] = [SteamHit(id: 1, name: "Hades")]
         steam.games[1] = SteamGame(id: 1, name: "Hades")
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-small-art-\(UUID().uuidString)")
+        let dir = testFolder()
         let catalog = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("c.db"))
         let sync = MetadataSync(service: nil, steam: steam, catalog: catalog, library: pool, artDirectory: dir, pause: .zero)
         #expect(try await sync.syncPending().matched == 0)   // left alone until Match Games Again

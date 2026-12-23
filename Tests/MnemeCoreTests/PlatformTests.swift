@@ -4,7 +4,7 @@ import Testing
 @testable import MnemeCore
 
 @Suite struct PlatformTests {
-    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-platform-\(UUID().uuidString)")
+    let temp = testFolder()
 
     func touch(_ path: String) throws -> URL {
         let url = temp.appendingPathComponent(path)
@@ -14,9 +14,7 @@ import Testing
     }
 
     func library() throws -> DatabasePool {
-        _ = try CatalogDatabase.openWriter(at: temp.appendingPathComponent("catalog.db"))
-        return try LibraryDatabase.open(at: temp.appendingPathComponent("library.db"),
-                                        catalogURL: temp.appendingPathComponent("catalog.db"))
+        return try openLibrary(in: temp)
     }
 
     @Test func platformComesFromExtensionOrFromTheFolderForSharedTypes() {
@@ -151,7 +149,7 @@ import Testing
 }
 
 @Suite struct HostTests {
-    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-hosts-\(UUID().uuidString)")
+    let temp = testFolder()
 
     @Test func hostsComeFromMoonlight_andTheWakePacketIsStandard() async throws {
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
@@ -177,13 +175,11 @@ import Testing
 }
 
 @Suite struct RemovedGameTests {
-    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("mneme-removed-\(UUID().uuidString)")
+    let temp = testFolder()
 
     @Test func aRemovedGameIsListedByNameUntilRestored_andOneWhoseFileIsGoneIsNot() throws {
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-        _ = try CatalogDatabase.openWriter(at: temp.appendingPathComponent("catalog.db"))
-        let pool = try LibraryDatabase.open(at: temp.appendingPathComponent("library.db"),
-                                            catalogURL: temp.appendingPathComponent("catalog.db"))
+        let pool = try openLibrary(in: temp)
         let stream = [StreamGame(hostID: "ABCD", hostName: "PC", name: "Teardown", boxart: nil)]
         _ = try LibraryStore.importStreams(stream, into: pool)
         let rom = temp.appendingPathComponent("Roms/SNES/Zelda.sfc")

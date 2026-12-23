@@ -34,7 +34,7 @@ final class StubService: TGDBService, @unchecked Sendable {
 
 @Suite struct MetadataSyncTests {
     func setUp() throws -> (catalog: DatabasePool, library: DatabasePool, art: URL) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mneme sync-\(UUID().uuidString)")
+        let dir = testFolder()
         let catalog = try CatalogDatabase.openWriter(at: dir.appendingPathComponent("catalog.db"))
         let library = try LibraryDatabase.open(at: dir.appendingPathComponent("library.db"),
                                                catalogURL: dir.appendingPathComponent("catalog.db"))
