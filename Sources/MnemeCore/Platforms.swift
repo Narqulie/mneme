@@ -94,20 +94,27 @@ public struct GamePlatform: Sendable, Hashable, Identifiable {
 }
 
 extension GamePlatform {
+    private static let streamPrefix = "stream:"
+    /// The key for games streamed from a host, and the host's name in such a key (nil for any other key).
+    public static func streamKey(host: String) -> String { streamPrefix + host }
+    static func streamHost(_ key: String?) -> String? {
+        guard let key, key.hasPrefix(streamPrefix) else { return nil }
+        return String(key.dropFirst(streamPrefix.count))
+    }
+
     /// Shown in tags and the sidebar: "Mac", a system name, or the streaming host's name.
     public static func displayName(_ key: String?) -> String {
         guard let key else { return "Mac" }
-        if key.hasPrefix("stream:") { return String(key.dropFirst("stream:".count)) }
-        return named(key)?.name ?? key
+        return streamHost(key) ?? named(key)?.name ?? key
     }
 
     /// Mac apps and games streamed from a PC: the ones Steam may know.
-    public static func isDesktop(_ key: String?) -> Bool { key == nil || key!.hasPrefix("stream:") }
+    public static func isDesktop(_ key: String?) -> Bool { key == nil || streamHost(key) != nil }
 
     /// TheGamesDB platforms a game with this key may match. Mac apps and streamed PC games
     /// match Mac OS and PC listings; a ROM matches its system's listings.
     public static func catalogPlatforms(_ key: String?) -> Set<Int> {
-        guard let key, !key.hasPrefix("stream:") else { return TitleMatcher.desktopPlatforms }
+        guard let key, streamHost(key) == nil else { return TitleMatcher.desktopPlatforms }
         return named(key)?.tgdb ?? []
     }
 }
@@ -115,7 +122,6 @@ extension GamePlatform {
 extension GamePlatform {
     /// SF Symbol for a platform key in the sidebar.
     public static func symbol(_ key: String?) -> String {
-        guard let key else { return "laptopcomputer" }
-        return key.hasPrefix("stream:") ? "play.tv" : "gamecontroller"
+        key == nil ? "laptopcomputer" : streamHost(key) != nil ? "play.tv" : "gamecontroller"
     }
 }

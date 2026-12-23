@@ -22,7 +22,7 @@ public struct StreamHost: Sendable, Equatable, Identifiable {
     public let mac: [UInt8]?         // for Wake-on-LAN, when the client has recorded it
     public var id: String { uuid }
     /// The platform key of this host's games.
-    public var platform: String { "stream:\(name)" }
+    public var platform: String { GamePlatform.streamKey(host: name) }
 }
 
 /// The library path of a streamed game: `moonlight://<host uuid>/<app name>`. The host's name is not part
@@ -53,7 +53,7 @@ public struct StreamAddress: Equatable, Sendable {
     }
 
     /// Platform key for games from this host; the sidebar and tags show the host name.
-    public var platform: String { "stream:\(hostName)" }
+    public var platform: String { GamePlatform.streamKey(host: hostName) }
 }
 
 /// Reads the hosts and games Moonlight (moonlight-qt) has paired and cached. Nothing is sent to the hosts;

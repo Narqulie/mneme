@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import GRDB
 
@@ -88,7 +87,6 @@ public actor MetadataSync {
 
     /// Manual choice: stored as state `override`, replaces the old match and clears the old game's local edits.
     public func choose(_ candidate: MatchCandidate, for entryID: Int64) async throws {
-        try prepare()
         let record: CatalogRecord
         switch candidate.listing {
         case .tgdb(let game, let search):
@@ -111,7 +109,6 @@ public actor MetadataSync {
         }
         guard let found else { return .noMatch }
         if found.state == "override" { return .keptManual }
-        try prepare()
         steamPaused = false; tgdbPaused = false
         let outcome = try await apply(try await find(found.title, platform: found.platform, path: found.path), entryID: entryID,
                                       title: found.title, platform: found.platform)
@@ -216,7 +213,6 @@ public actor MetadataSync {
                   AND NOT EXISTS (SELECT 1 FROM art a WHERE a.game_id = g.id AND a.kind = 'cover' AND a.sha256 IS NOT NULL)
                 """).map { ($0["id"], $0["steam_id"]) }
         }) ?? []
-        guard !missing.isEmpty, (try? prepare()) != nil else { return }
         for (gameID, steamID) in missing {
             let game: SteamGame
             do {
@@ -250,7 +246,6 @@ public actor MetadataSync {
         let pending = noKey ? waiting.filter { $0.kind != .rom } : waiting
         var report = SyncReport(waitingForKey: waiting.count - pending.count)
         guard !pending.isEmpty else { return report }
-        try prepare()
         steamPaused = false; tgdbPaused = false
 
         for (index, listed) in pending.enumerated() {
@@ -308,10 +303,6 @@ public actor MetadataSync {
     }
 
     // MARK: Steps
-
-    private func prepare() throws {
-        try FileManager.default.createDirectory(at: artDirectory, withIntermediateDirectories: true)
-    }
 
     private func loadReferences() async throws -> TGDBReferences {
         let cached: [String: [Int: String]] = try await catalog.read { db in
@@ -477,10 +468,7 @@ public actor MetadataSync {
         if source == "steam", let steam { data = try await steam.download(url) }
         else if let service { data = try await service.download(url) }
         else { throw TGDBError.noKey }
-        let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let file = artDirectory.appendingPathComponent("\(sha).\(url.pathExtension.isEmpty ? "jpg" : url.pathExtension)")
-        if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
-        return sha
+        return try ArtCache.store(data, ext: url.pathExtension.isEmpty ? "jpg" : url.pathExtension, in: artDirectory)
     }
 
     static func parseDate(_ text: String?) -> Int64? {

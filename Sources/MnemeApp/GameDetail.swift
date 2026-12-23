@@ -188,7 +188,7 @@ struct GameDetail: View {
         }
     }
 
-    /// The Sunshine host's state and Wake, then which Moonlight client Play uses.
+    /// The Sunshine host's state and Wake, then whether Moonlight is there to stream with.
     @ViewBuilder private var streaming: some View {
         if let host = model.host(for: game.platform) {
             let online = model.hostOnline[host.platform]

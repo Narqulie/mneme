@@ -1,11 +1,5 @@
-import CryptoKit
 import Foundation
 import GRDB
-
-
-
-
-
 
 public enum LibraryStore {
     /// Sets the system of a ROM and forgets past lookups so it is matched again on that platform.
@@ -84,10 +78,7 @@ public enum LibraryStore {
     /// Stores an image as the game's own cover or hero, in the shared art cache (`<sha256>.<ext>`).
     public static func setCustomArt(_ data: Data, ext: String, kind: ArtKind, entryID: Int64,
                                     artDirectory: URL, in pool: DatabasePool) throws {
-        try FileManager.default.createDirectory(at: artDirectory, withIntermediateDirectories: true)
-        let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let file = artDirectory.appendingPathComponent("\(sha).\(ext.isEmpty ? "png" : ext.lowercased())")
-        if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
+        let sha = try ArtCache.store(data, ext: ext.isEmpty ? "png" : ext.lowercased(), in: artDirectory)
         try pool.write {
             try $0.execute(sql: "INSERT OR REPLACE INTO custom_art(entry_id, kind, sha256) VALUES (?, ?, ?)",
                            arguments: [entryID, kind.rawValue, sha])
