@@ -85,6 +85,11 @@ struct CouchMode: View {
     }
 
     private func handle(_ input: CouchInput) {
+        // Controller buttons do not reach the error alert, so Play and Back close it.
+        if model.failure != nil {
+            if input == .play || input == .back { model.failure = nil }
+            return
+        }
         switch input {
         case .left: select(position - 1)
         case .right: select(position + 1)
@@ -122,7 +127,10 @@ struct CouchMode: View {
                 Group {
                     if let hero = game.heroURL ?? game.coverURL {
                         AsyncImage(url: hero) { phase in
-                            if let image = phase.image { image.resizable().scaledToFill() }
+                            // A cover stands in for wide art the way it does on a game page: blurred.
+                            if let image = phase.image {
+                                image.resizable().scaledToFill().blur(radius: game.heroURL == nil ? 40 : 0, opaque: true)
+                            }
                         }
                     } else {
                         LinearGradient(colors: game.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
