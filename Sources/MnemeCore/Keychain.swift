@@ -27,11 +27,18 @@ public enum Keychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(match as CFDictionary)
-        guard !trimmed.isEmpty else { return }
-        var item = match
-        item[kSecValueData as String] = Data(trimmed.utf8)
-        let status = SecItemAdd(item as CFDictionary, nil)
+        var status: OSStatus
+        if trimmed.isEmpty {
+            status = SecItemDelete(match as CFDictionary)
+            if status == errSecItemNotFound { status = errSecSuccess }
+        } else {
+            // Update first, so a failed write leaves the old key in place.
+            let value = [kSecValueData as String: Data(trimmed.utf8)]
+            status = SecItemUpdate(match as CFDictionary, value as CFDictionary)
+            if status == errSecItemNotFound {
+                status = SecItemAdd(match.merging(value) { $1 } as CFDictionary, nil)
+            }
+        }
         guard status == errSecSuccess else { throw KeychainError.status(status) }
     }
 
