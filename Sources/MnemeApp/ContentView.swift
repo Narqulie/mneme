@@ -74,6 +74,7 @@ struct ContentView: View {
     @State private var wasFullScreen = false
     @State private var frameBeforeCouch: NSRect?
     @State private var search = ""
+    @FocusState private var searching: Bool
     @State private var dropTargeted = false
 
     /// Platform keys in the library, Mac first, then by name.
@@ -163,111 +164,121 @@ struct ContentView: View {
         }
     }
 
-    var body: some View {
-        NavigationSplitView {
-            // Standard List in a split view: the system supplies the floating glass sidebar.
-            List(selection: $selection) {
-                row(.library, count: model.items.count)
-                row(.favourites, count: model.items.filter(\.favourite).count)
-                row(.recent, count: 0)
-                row(.needsALook, count: model.items.filter { !$0.matched }.count)
-                // Only worth a section once the library spans more than one platform.
-                if platforms.count > 1 {
-                    Section("Platforms") {
-                        ForEach(platforms, id: \.self) { key in
-                            if let host = model.host(for: key) {
-                                hostRow(host, count: model.items.filter { $0.placed && $0.platform == key }.count)
-                            } else {
-                                row(.platform(key), count: model.items.filter { $0.placed && $0.platform == key }.count)
+    private var sidebar: some View {
+        // Standard List in a split view: the system supplies the floating glass sidebar.
+        List(selection: $selection) {
+            row(.library, count: model.items.count)
+            row(.favourites, count: model.items.filter(\.favourite).count)
+            row(.recent, count: 0)
+            row(.needsALook, count: model.items.filter { !$0.matched }.count)
+            // Only worth a section once the library spans more than one platform.
+            if platforms.count > 1 {
+                Section("Platforms") {
+                    ForEach(platforms, id: \.self) { key in
+                        if let host = model.host(for: key) {
+                            hostRow(host, count: model.items.filter { $0.placed && $0.platform == key }.count)
+                        } else {
+                            row(.platform(key), count: model.items.filter { $0.placed && $0.platform == key }.count)
+                        }
+                    }
+                }
+            }
+            // Only the statuses in use, so a new library has no empty Backlog section.
+            let statuses = GameStatus.allCases.filter { status in model.items.contains { $0.status == status } }
+            if !statuses.isEmpty {
+                Section("Backlog") {
+                    ForEach(statuses, id: \.self) { status in
+                        row(.status(status), count: model.items.filter { $0.status == status }.count)
+                    }
+                }
+            }
+            Section {
+                ForEach(model.collections) { collection in
+                    row(.collection(collection.id), count: collection.entries.count)
+                        .contextMenu {
+                            Group {
+                                Button("Rename…", systemImage: "pencil") { model.naming = .rename(collection) }
+                                Button("Delete Collection…", systemImage: "trash", role: .destructive) { deleting = collection }
                             }
+                            .labelStyle(.titleAndIcon)
                         }
-                    }
                 }
-                // Only the statuses in use, so a new library has no empty Backlog section.
-                let statuses = GameStatus.allCases.filter { status in model.items.contains { $0.status == status } }
-                if !statuses.isEmpty {
-                    Section("Backlog") {
-                        ForEach(statuses, id: \.self) { status in
-                            row(.status(status), count: model.items.filter { $0.status == status }.count)
-                        }
-                    }
-                }
-                Section {
-                    ForEach(model.collections) { collection in
-                        row(.collection(collection.id), count: collection.entries.count)
-                            .contextMenu {
-                                Group {
-                                    Button("Rename…", systemImage: "pencil") { model.naming = .rename(collection) }
-                                    Button("Delete Collection…", systemImage: "trash", role: .destructive) { deleting = collection }
-                                }
-                                .labelStyle(.titleAndIcon)
-                            }
-                    }
-                } header: {
-                    HStack {
-                        Text("Collections")
-                        Spacer()
-                        Button("New Collection", systemImage: "plus") { model.naming = .new(entryID: nil) }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("New Collection")
-                    }
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
-            // Background work reports here, where Mail and Photos put theirs, not over the covers.
-            .safeAreaInset(edge: .bottom) {
-                if let status = model.syncStatus { SyncStatus(text: status, progress: model.syncProgress) }
-            }
-            .confirmationDialog("Delete the collection “\(deleting?.name ?? "")”?",
-                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible) {
-                Button("Delete Collection", role: .destructive) {
-                    guard let collection = deleting else { return }
-                    if selection == .collection(collection.id) { selection = .library }
-                    model.deleteCollection(collection)
-                }
-            } message: {
-                Text("Its games stay in your library.")
-            }
-        } detail: {
-            NavigationStack(path: $path) {
-                Group {
-                    if let startupError {
-                        ContentUnavailableView("Database failed to open",
-                            systemImage: "exclamationmark.triangle", description: Text(startupError))
-                    } else if model.items.isEmpty {
-                        ContentUnavailableView {
-                            Label("No games yet", systemImage: "tray")
-                        } description: {
-                            Text("Drop apps, ROMs or folders here. Games from Steam, Heroic and Moonlight are added on their own.")
-                        } actions: {
-                            Button("Add Games…", systemImage: "plus") { model.importing = true }
-                                .buttonStyle(.glassProminent)
-                                .controlSize(.large)
-                        }
-                    } else if visible.isEmpty, !search.isEmpty {
-                        ContentUnavailableView.search(text: search)   // the system's "No Results for …"
-                    } else if visible.isEmpty {
-                        ContentUnavailableView(emptyTitle, systemImage: selection?.symbol ?? "tray",
-                                               description: Text(emptyHint))
-                    } else {
-                        LibraryGrid(games: visible, model: model,
-                                    showsFeatured: selection == .library && search.isEmpty,
-                                    sort: selection == .recent ? .lastPlayed : .name)
-                            .id(selection)   // each list starts with its own sort and no genre filter
-                    }
-                }
-                .navigationTitle(selection.map(title) ?? "Library")
-                // Resolve by id so the page follows edits, matches and favourites as the library changes.
-                .navigationDestination(for: Int64.self) { id in
-                    if let game = model.items.first(where: { $0.id == id }) {
-                        GameDetail(game: game, model: model)
-                    } else {
-                        ContentUnavailableView("This game is no longer in your library", systemImage: "tray")
-                    }
+            } header: {
+                HStack {
+                    Text("Collections")
+                    Spacer()
+                    Button("New Collection", systemImage: "plus") { model.naming = .new(entryID: nil) }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("New Collection")
                 }
             }
         }
+        .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
+        // Background work reports here, where Mail and Photos put theirs, not over the covers.
+        .safeAreaInset(edge: .bottom) {
+            if let status = model.syncStatus { SyncStatus(text: status, progress: model.syncProgress) }
+        }
+        .confirmationDialog("Delete the collection “\(deleting?.name ?? "")”?",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete Collection", role: .destructive) {
+                guard let collection = deleting else { return }
+                if selection == .collection(collection.id) { selection = .library }
+                model.deleteCollection(collection)
+            }
+        } message: {
+            Text("Its games stay in your library.")
+        }
+    }
+
+    private var detail: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if let startupError {
+                    ContentUnavailableView("Database failed to open",
+                        systemImage: "exclamationmark.triangle", description: Text(startupError))
+                } else if model.items.isEmpty {
+                    ContentUnavailableView {
+                        Label("No games yet", systemImage: "tray")
+                    } description: {
+                        Text("Drop apps, ROMs or folders here. Games from Steam, Heroic and Moonlight are added on their own.")
+                    } actions: {
+                        Button("Add Games…", systemImage: "plus") { model.importing = true }
+                            .buttonStyle(.glassProminent)
+                            .controlSize(.large)
+                    }
+                } else if visible.isEmpty, !search.isEmpty {
+                    ContentUnavailableView.search(text: search)   // the system's "No Results for …"
+                } else if visible.isEmpty {
+                    ContentUnavailableView(emptyTitle, systemImage: selection?.symbol ?? "tray",
+                                           description: Text(emptyHint))
+                } else {
+                    LibraryGrid(games: visible, model: model,
+                                showsFeatured: selection == .library && search.isEmpty,
+                                sort: selection == .recent ? .lastPlayed : .name)
+                        .id(selection)   // each list starts with its own sort and no genre filter
+                }
+            }
+            .navigationTitle(selection.map(title) ?? "Library")
+            // Resolve by id so the page follows edits, matches and favourites as the library changes.
+            .navigationDestination(for: Int64.self) { id in
+                if let game = model.items.first(where: { $0.id == id }) {
+                    GameDetail(game: game, model: model)
+                } else {
+                    ContentUnavailableView("This game is no longer in your library", systemImage: "tray")
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            detail
+        }
         .searchable(text: $search, placement: .toolbar, prompt: "Search games")
+        .searchFocused($searching)
+        .onChange(of: model.finding) { if model.finding { model.finding = false; searching = true } }
         .toolbar {
             // Library-level action: only on the grid, so a game page's toolbar holds that game's actions.
             if path.isEmpty {
@@ -320,6 +331,10 @@ struct ContentView: View {
         .onChange(of: selection) {
             path = []
             UserDefaults.standard.set(selection?.storageKey, forKey: SidebarItem.storage)
+        }
+        // The last game of a system went, or a streaming PC was renamed: its row is gone, so show the library.
+        .onChange(of: platforms) {
+            if case .platform(let key) = selection, platforms.count < 2 || !platforms.contains(key) { selection = .library }
         }
         // Typing a search while a game is open shows the results, not the game.
         .onChange(of: search) { if !search.isEmpty { path = [] } }

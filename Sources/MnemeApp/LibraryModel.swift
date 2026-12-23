@@ -32,6 +32,8 @@ final class LibraryModel {
     var failure: String?
     /// Add Games… file panel; the toolbar, empty state and File menu all open it.
     var importing = false
+    /// Edit > Find; the window moves the keyboard to its search field.
+    var finding = false
 
     private let pool: DatabasePool?
     private let catalog: DatabasePool?

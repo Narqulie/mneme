@@ -52,6 +52,13 @@ struct MnemeApp: App {
                 }
                 .labelStyle(.titleAndIcon)
             }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Find", systemImage: "magnifyingglass") { model.finding = true }
+                    .keyboardShortcut("f")
+                    .labelStyle(.titleAndIcon)
+                    .disabled(model.couchMode)
+            }
             CommandGroup(after: .toolbar) { ViewCommands(model: model).labelStyle(.titleAndIcon) }
             CommandMenu("Game") { GameCommands() }
             CommandGroup(replacing: .help) {
