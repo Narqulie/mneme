@@ -26,6 +26,8 @@ struct EditSheet: View {
 
     private var yearValid: Bool { year.isEmpty || (Int(year).map { (1950...2100).contains($0) } ?? false) }
 
+    private var canSave: Bool { yearValid && !title.trimmingCharacters(in: .whitespaces).isEmpty }
+
     var body: some View {
         Form {
             Section {
@@ -42,12 +44,13 @@ struct EditSheet: View {
             }
         }
         .formStyle(.grouped)
+        .onSubmit { if canSave { save() } }   // Return in a field does not reach the Save button by itself
         // System sheet buttons: macOS places Cancel and the default action.
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") { save() }
-                    .disabled(!yearValid || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!canSave)
             }
         }
         .frame(width: 500, height: 540)
