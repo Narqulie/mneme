@@ -46,7 +46,7 @@ struct GameDetail: View {
                 Menu("More", systemImage: "ellipsis") {
                     GameMenuItems(game: game, model: model, place: .moreButton(page)) { confirmRemove = true }
                 }
-                .help("More")
+                .help("More").accessibilityLabel("More")
             }
         }
         // The Game menu lists the same actions for the open page.
@@ -245,6 +245,7 @@ struct GameDetail: View {
                 if game.kind == .rom { Divider(); romSystem }
             }
             .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(.regularMaterial, in: .rect(cornerRadius: 20))
         }
         .padding(.horizontal, 28)
@@ -314,7 +315,7 @@ private struct CoverThumb: View {
                     if let image = phase.image { image.resizable().scaledToFill() } else { Color.black.opacity(0.2) }
                 }
             } else {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: game.path)).resizable().scaledToFit().padding(12)
+                GameIcon(game: game).padding(12)
             }
         }
         .frame(width: 138, height: 184)
@@ -330,7 +331,7 @@ private struct StatTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: symbol).foregroundStyle(.secondary)
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(height: 18)   // symbols differ in height
             Text(value).font(.title3.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
                 .fixedSize(horizontal: false, vertical: true)
             Text(label).font(.subheadline).foregroundStyle(.secondary)

@@ -1,4 +1,5 @@
 import AppKit
+import MnemeCore
 import SwiftUI
 
 enum SortOrder: String, CaseIterable, Identifiable {
@@ -147,11 +148,11 @@ struct LibraryGrid: View {
             // One group: both change what this list shows. The same two are in the View menu.
             ToolbarItemGroup {
                 Menu("Sort", systemImage: "arrow.up.arrow.down") { SortPicker(sort: $sort) }
-                    .help("Sort")
+                    .help("Sort").accessibilityLabel("Sort")   // without it VoiceOver reads the arrow image's name
                 Menu("Filter by Genre", systemImage: "line.3.horizontal.decrease") {
                     GenrePicker(genre: $genre, genres: genres)
                 }
-                .help(genre.map { "Showing \($0)" } ?? "Filter by Genre")
+                .help(genre.map { "Showing \($0)" } ?? "Filter by Genre").accessibilityLabel("Filter by Genre")
                 .disabled(genres.isEmpty)
             }
         }
@@ -298,8 +299,7 @@ struct CoverArt: View {
                     if let image = phase.image { image.resizable().scaledToFill() }
                 }
             } else {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: game.path))
-                    .resizable().scaledToFit()
+                GameIcon(game: game)
                     .padding(.horizontal, 34).padding(.top, 30).padding(.bottom, 64)
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -309,7 +309,22 @@ struct CoverArt: View {
                     .lineLimit(2)
                     .padding(14)
                     .shadow(radius: 3)
+                    .accessibilityHidden(true)   // the title is read from the line below the cover
             }
+        }
+    }
+}
+
+/// Stands in for missing art: the file's own icon, or the platform's symbol for a game that is not a file.
+struct GameIcon: View {
+    let game: GameItem
+
+    var body: some View {
+        if game.isFile {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: game.path)).resizable().scaledToFit()
+        } else {
+            Image(systemName: game.kind == .stream ? GamePlatform.symbol(game.platform) : "gamecontroller")
+                .resizable().scaledToFit().foregroundStyle(.white.opacity(0.85))
         }
     }
 }
